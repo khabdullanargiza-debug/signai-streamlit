@@ -31,7 +31,7 @@ TRANSLATIONS = {
 
 @st.cache_resource
 def classifier():
-    return train(BASE / "signai_gestures.csv")
+    return train(BASE / "signai_gestures (2).csv")
 
 
 @st.cache_data
