@@ -2,11 +2,13 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.request import urlretrieve
+from urllib.parse import quote
 from collections import deque
 import time
 import threading
 import asyncio
 import io
+import base64
 
 import av
 import cv2
@@ -14,6 +16,7 @@ import mediapipe as mp
 import numpy as np
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 import edge_tts
 import speech_recognition as sr
 
@@ -31,6 +34,11 @@ MODEL_URL = (
     "https://storage.googleapis.com/mediapipe-models/"
     "hand_landmarker/hand_landmarker/float16/1/"
     "hand_landmarker.task"
+)
+
+GITHUB_RAW = (
+    "https://raw.githubusercontent.com/"
+    "khabdullanargiza-debug/signai-streamlit/main/"
 )
 
 TRANSLATIONS = {
@@ -63,6 +71,70 @@ def model_bytes():
         path = Path(directory) / "hand.task"
         urlretrieve(MODEL_URL, path)
         return path.read_bytes()
+
+
+def show_lesson_video(filename):
+
+    url = GITHUB_RAW + quote(filename, safe="")
+    path = BASE / filename
+
+    fallback = ""
+
+    if path.exists():
+        encoded = base64.b64encode(
+            path.read_bytes()
+        ).decode("ascii")
+
+        fallback = (
+            "data:video/mp4;base64," + encoded
+        )
+
+    components.html(
+        f"""
+        <html>
+        <body style="margin:0;">
+            <video
+                id="lesson"
+                controls
+                playsinline
+                preload="metadata"
+                style="
+                    width:100%;
+                    height:440px;
+                    background:#111;
+                    border-radius:14px;
+                    object-fit:contain;
+                ">
+            </video>
+
+            <script>
+                const video =
+                    document.getElementById("lesson");
+
+                const fallback = "{fallback}";
+                let retried = false;
+
+                video.addEventListener("error", () => {{
+                    if (!retried && fallback) {{
+                        retried = true;
+                        video.src = fallback;
+                        video.load();
+                    }}
+                }});
+
+                video.src = "{url}";
+                video.load();
+            </script>
+        </body>
+        </html>
+        """,
+        height=455
+    )
+
+    st.link_button(
+        "Открыть видео отдельно",
+        url
+    )
 
 
 async def generate_audio(text, voice):
@@ -748,57 +820,7 @@ elif mode == "Обучение":
 
     st.subheader("Обучающее видео")
 
-    video_path = BASE / LESSONS[selected]
-
-    if video_path.exists():
-
-        try:
-
-            video_data = video_path.read_bytes()
-
-            if len(video_data) == 0:
-
-                st.warning("Видео пустое.")
-
-            else:
-
-                st.video(
-                    video_data,
-                    format="video/mp4"
-                )
-
-                with st.expander(
-                    "Если видео не воспроизводится"
-                ):
-
-                    st.write(
-                        "Попробуйте открыть видео "
-                        "через видеоплеер устройства."
-                    )
-
-                    st.download_button(
-                        "Скачать обучающее видео",
-                        data=video_data,
-                        file_name=LESSONS[selected],
-                        mime="video/mp4"
-                    )
-
-                    st.caption(
-                        f"Размер файла: "
-                        f"{len(video_data) / 1024:.1f} КБ"
-                    )
-
-        except Exception as error:
-
-            st.warning(
-                f"Ошибка загрузки видео: {error}"
-            )
-
-    else:
-
-        st.warning(
-            f"Видео {LESSONS[selected]} не найдено."
-        )
+    show_lesson_video(LESSONS[selected])
 
     voice_panel(selected, "lesson")
 
