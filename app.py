@@ -5,6 +5,8 @@ from urllib.request import urlretrieve
 from collections import deque
 import time
 import threading
+import asyncio
+import io
 
 import av
 import cv2
@@ -12,6 +14,8 @@ import mediapipe as mp
 import numpy as np
 import pandas as pd
 import streamlit as st
+import edge_tts
+import speech_recognition as sr
 
 from streamlit_webrtc import (
     webrtc_streamer,
@@ -52,7 +56,60 @@ def model_bytes():
         return path.read_bytes()
 
 
+async def generate_audio(text, voice):
+    communicate = edge_tts.Communicate(text, voice)
+    audio = bytearray()
+
+    async for chunk in communicate.stream():
+        if chunk["type"] == "audio":
+            audio.extend(chunk["data"])
+
+    return bytes(audio)
+
+
+def voice_panel(word, key):
+
+    language = st.radio(
+        "Язык озвучивания",
+        ["Русский", "Қазақша"],
+        horizontal=True,
+        key=f"language_{key}"
+    )
+
+    if st.button(
+        "🔊 Озвучить перевод",
+        key=f"speak_{key}"
+    ):
+        try:
+            if language == "Русский":
+                text = word
+                voice = "ru-RU-SvetlanaNeural"
+            else:
+                text = TRANSLATIONS.get(word, word)
+                voice = "kk-KZ-AigulNeural"
+
+            audio = asyncio.run(
+                generate_audio(text, voice)
+            )
+
+            st.session_state[f"audio_{key}"] = (
+                audio, text
+            )
+
+        except Exception as error:
+            st.warning(
+                f"Озвучивание недоступно: {error}"
+            )
+
+    saved = st.session_state.get(f"audio_{key}")
+
+    if saved:
+        st.caption(f"Озвучено: {saved[1]}")
+        st.audio(saved[0], format="audio/mp3")
+
+
 def make_detector(data):
+
     vision = mp.tasks.vision
 
     options = vision.HandLandmarkerOptions(
@@ -71,7 +128,9 @@ def make_detector(data):
 
 def get_points(frame, detector, index):
 
-    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+    rgb = cv2.cvtColor(
+        frame, cv2.COLOR_BGR2RGB
+    )
 
     result = detector.detect(
         mp.Image(
@@ -111,7 +170,9 @@ def predict_rows(rows, model):
     detected_frames = points["frame"].nunique()
 
     if detected_frames < 5:
-        raise ValueError("Недостаточно кадров с рукой.")
+        raise ValueError(
+            "Недостаточно кадров с рукой."
+        )
 
     vector = describe_gesture(points).reshape(1, -1)
 
@@ -137,7 +198,13 @@ def predict_rows(rows, model):
         )
     }
 
-    return word, confidence, second, scores, detected_frames
+    return (
+        word,
+        confidence,
+        second,
+        scores,
+        detected_frames
+    )
 
 
 def recognize(upload):
@@ -162,6 +229,7 @@ def recognize(upload):
             with make_detector(model_bytes()) as detector:
 
                 while True:
+
                     ok, frame = video.read()
 
                     if not ok:
@@ -196,7 +264,6 @@ class LiveRecognizer(VideoProcessorBase):
         self.last_sample = 0
         self.last_prediction = 0
         self.last_hand = 0
-
         self.index = 0
 
         self.word = None
@@ -297,6 +364,25 @@ class LiveRecognizer(VideoProcessorBase):
             pass
 
 
+def show_translation(word, confidence):
+
+    st.success("Жест распознан")
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        st.caption("Русский")
+        st.header(word)
+
+    with col2:
+        st.caption("Қазақша")
+        st.header(TRANSLATIONS.get(word, word))
+
+    st.caption(
+        f"Оценка классификатора: {confidence:.1%}"
+    )
+
+
 st.set_page_config(
     page_title="SignAI",
     page_icon="👋"
@@ -305,19 +391,25 @@ st.set_page_config(
 st.title("👋 SignAI")
 
 st.write(
-    "Переводчик жестового языка "
-    "на основе искусственного интеллекта."
+    "ИИ-переводчик жестового языка"
 )
 
 mode = st.radio(
     "Выберите режим",
-    ["Загрузка видео", "Живая камера"],
+    [
+        "Загрузка видео",
+        "Живая камера",
+        "Общение"
+    ],
     horizontal=True
 )
 
 st.caption(
     "Словарь: " + " · ".join(TRANSLATIONS)
 )
+
+if "last_word" not in st.session_state:
+    st.session_state.last_word = None
 
 
 if mode == "Загрузка видео":
@@ -335,80 +427,78 @@ if mode == "Загрузка видео":
         disabled=clip is None
     ):
 
+        st.session_state.pop("video_result", None)
+        st.session_state.pop("audio_video", None)
+
         try:
 
             with st.spinner("Распознаём жест..."):
-
-                (
-                    word,
-                    confidence,
-                    second,
-                    scores,
-                    detected_frames,
-                    total_frames
-                ) = recognize(clip)
-
-            st.subheader("Результат распознавания")
-
-            if (
-                confidence >= 0.65
-                and confidence - second >= 0.20
-            ):
-
-                st.success("Жест распознан")
-
-                col1, col2 = st.columns(2)
-
-                with col1:
-                    st.caption("Русский")
-                    st.header(word)
-
-                with col2:
-                    st.caption("Қазақша")
-                    st.header(
-                        TRANSLATIONS.get(word, word)
-                    )
-
-            else:
-
-                st.warning(
-                    "Не удалось уверенно распознать жест."
+                st.session_state.video_result = (
+                    recognize(clip)
                 )
-
-            with st.expander(
-                "Подробности распознавания"
-            ):
-
-                st.write(
-                    f"Кадров с рукой: "
-                    f"{detected_frames} из {total_frames}"
-                )
-
-                st.write(
-                    f"Оценка классификатора: "
-                    f"{confidence:.1%}"
-                )
-
-                for label, score in sorted(
-                    scores.items(),
-                    key=lambda item: item[1],
-                    reverse=True
-                ):
-
-                    st.write(f"{label}: {score:.1%}")
-                    st.progress(float(score))
 
         except Exception as error:
             st.error(str(error))
 
+    result = st.session_state.get("video_result")
+
+    if result:
+
+        (
+            word,
+            confidence,
+            second,
+            scores,
+            detected_frames,
+            total_frames
+        ) = result
+
+        st.subheader("Результат распознавания")
+
+        if (
+            confidence >= 0.65
+            and confidence - second >= 0.20
+        ):
+
+            st.session_state.last_word = word
+
+            show_translation(word, confidence)
+
+            voice_panel(word, "video")
+
+        else:
+
+            st.warning(
+                "Не удалось уверенно распознать жест."
+            )
+
+        with st.expander(
+            "Подробности распознавания"
+        ):
+
+            st.write(
+                f"Кадров с рукой: "
+                f"{detected_frames} из {total_frames}"
+            )
+
+            for label, score in sorted(
+                scores.items(),
+                key=lambda item: item[1],
+                reverse=True
+            ):
+                st.write(f"{label}: {score:.1%}")
+                st.progress(float(score))
+
 
 elif mode == "Живая камера":
 
-    st.subheader("Распознавание в реальном времени")
+    st.subheader(
+        "Распознавание в реальном времени"
+    )
 
     st.info(
-        "Нажмите START, разрешите доступ "
-        "к камере и покажите один жест."
+        "Нажмите START и разрешите доступ к камере. "
+        "Покажите один жест."
     )
 
     model = classifier()
@@ -449,35 +539,155 @@ elif mode == "Живая камера":
 
             if word:
 
-                st.success("Жест распознан")
+                st.session_state.last_word = word
 
-                col1, col2 = st.columns(2)
-
-                with col1:
-                    st.caption("Русский")
-                    st.header(word)
-
-                with col2:
-                    st.caption("Қазақша")
-                    st.header(
-                        TRANSLATIONS.get(word, word)
-                    )
-
-                st.caption(
-                    f"Оценка классификатора: "
-                    f"{confidence:.1%}"
-                )
+                show_translation(word, confidence)
 
                 st.progress(float(confidence))
 
             else:
-                st.info("Покажите жест перед камерой.")
+
+                st.info(
+                    "Покажите жест перед камерой."
+                )
 
         else:
 
-            st.info("Включите камеру для распознавания.")
+            st.info(
+                "Включите камеру для распознавания."
+            )
 
     live_result()
+
+    @st.fragment(run_every="1s")
+    def live_voice():
+
+        word = st.session_state.last_word
+
+        if word:
+
+            st.caption(
+                f"Последний распознанный жест: {word}"
+            )
+
+            voice_panel(word, "live")
+
+    live_voice()
+
+
+elif mode == "Общение":
+
+    st.subheader("Двустороннее общение")
+
+    if st.session_state.last_word:
+
+        word = st.session_state.last_word
+
+        st.caption("Последний распознанный жест")
+
+        st.header(
+            f"{word} / {TRANSLATIONS.get(word, word)}"
+        )
+
+        voice_panel(word, "communication")
+
+    else:
+
+        st.info(
+            "Сначала распознайте жест через камеру "
+            "или загруженное видео."
+        )
+
+    st.divider()
+
+    st.subheader("🎙️ Голосовой ответ")
+
+    speech_language = st.radio(
+        "Язык собеседника",
+        ["Русский", "Қазақша"],
+        horizontal=True
+    )
+
+    st.caption(
+        "При распознавании запись отправляется "
+        "в онлайн-сервис Google."
+    )
+
+    audio_recording = st.audio_input(
+        "Запишите ответ собеседника"
+    )
+
+    if st.button(
+        "Преобразовать речь в текст",
+        disabled=audio_recording is None
+    ):
+
+        st.session_state.pop("speech_text", None)
+
+        try:
+
+            recognizer = sr.Recognizer()
+
+            with sr.AudioFile(
+                io.BytesIO(audio_recording.getvalue())
+            ) as source:
+
+                recorded_audio = recognizer.record(source)
+
+            language_code = (
+                "ru-RU"
+                if speech_language == "Русский"
+                else "kk-KZ"
+            )
+
+            with st.spinner("Распознаём речь..."):
+
+                text = recognizer.recognize_google(
+                    recorded_audio,
+                    language=language_code
+                )
+
+            st.session_state.speech_text = text
+
+        except sr.UnknownValueError:
+
+            st.warning(
+                "Не удалось разобрать речь. "
+                "Попробуйте ещё раз."
+            )
+
+        except Exception as error:
+
+            st.warning(
+                f"Распознавание речи недоступно: {error}"
+            )
+
+    if st.session_state.get("speech_text"):
+
+        st.success("Речь распознана")
+
+        st.header(st.session_state.speech_text)
+
+    st.divider()
+
+    st.subheader("⌨️ Текстовый ответ")
+
+    message = st.text_area(
+        "Напишите ответ собеседнику"
+    )
+
+    if st.button(
+        "Показать ответ",
+        disabled=not message.strip()
+    ):
+
+        st.session_state.reply_text = message
+
+    if st.session_state.get("reply_text"):
+
+        st.caption("Ответ собеседника")
+
+        st.header(st.session_state.reply_text)
 
 
 st.divider()
