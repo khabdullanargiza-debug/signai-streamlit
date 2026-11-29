@@ -28,7 +28,6 @@ from streamlit_webrtc import (
     AudioProcessorBase
 )
 
-
 BASE = Path(__file__).parent
 
 MODEL_URL = (
@@ -61,11 +60,8 @@ def load_classifier():
 def load_detector_data():
 
     with TemporaryDirectory() as directory:
-
         path = Path(directory) / "hand.task"
-
         urlretrieve(MODEL_URL, path)
-
         return path.read_bytes()
 
 
@@ -97,8 +93,8 @@ def get_points(frame, detector, index):
         frame = cv2.resize(
             frame,
             (
-                int(width * scale),
-                int(height * scale)
+                max(1, int(width * scale)),
+                max(1, int(height * scale))
             )
         )
 
@@ -180,9 +176,15 @@ def predict_gesture(rows, model):
 
 def fit_frame(image):
 
+    target_width = 480
+    target_height = 360
+
     height, width = image.shape[:2]
 
-    scale = min(640 / width, 480 / height)
+    scale = min(
+        target_width / width,
+        target_height / height
+    )
 
     new_width = max(1, int(width * scale))
     new_height = max(1, int(height * scale))
@@ -193,12 +195,12 @@ def fit_frame(image):
     )
 
     canvas = np.zeros(
-        (480, 640, 3),
+        (target_height, target_width, 3),
         dtype=np.uint8
     )
 
-    x = (640 - new_width) // 2
-    y = (480 - new_height) // 2
+    x = (target_width - new_width) // 2
+    y = (target_height - new_height) // 2
 
     canvas[
         y:y + new_height,
@@ -241,8 +243,6 @@ class CallProcessor(VideoProcessorBase):
         self.word = None
         self.confidence = 0
 
-        self.gesture_id = ""
-
 
     def recv(self, frame):
 
@@ -252,7 +252,9 @@ class CallProcessor(VideoProcessorBase):
 
         now = time.monotonic()
 
-        if now - self.last_sample >= 0.12:
+        # Распознавание жестов
+
+        if now - self.last_sample >= 0.15:
 
             self.last_sample = now
             self.index += 1
@@ -281,7 +283,7 @@ class CallProcessor(VideoProcessorBase):
 
             if (
                 len(self.history) >= 8
-                and now - self.last_prediction >= 0.6
+                and now - self.last_prediction >= 0.8
             ):
 
                 self.last_prediction = now
@@ -301,12 +303,6 @@ class CallProcessor(VideoProcessorBase):
 
                     if word:
 
-                        if word != self.word:
-
-                            self.gesture_id = (
-                                secrets.token_hex(8)
-                            )
-
                         self.word = word
                         self.confidence = confidence
                         self.last_word_time = now
@@ -318,9 +314,10 @@ class CallProcessor(VideoProcessorBase):
 
             self.word = None
             self.confidence = 0
-            self.gesture_id = ""
 
         image = fit_frame(original)
+
+        # Обмен видео между участниками
 
         with self.lock:
 
@@ -366,8 +363,7 @@ class CallProcessor(VideoProcessorBase):
                     "frame": image.copy(),
                     "time": now,
                     "word": self.word,
-                    "confidence": self.confidence,
-                    "gesture_id": self.gesture_id
+                    "confidence": self.confidence
                 })
 
                 other = next(
@@ -382,7 +378,7 @@ class CallProcessor(VideoProcessorBase):
         if other is None:
 
             other = np.zeros(
-                (480, 640, 3),
+                (360, 480, 3),
                 dtype=np.uint8
             )
 
@@ -395,9 +391,9 @@ class CallProcessor(VideoProcessorBase):
             cv2.putText(
                 other,
                 label,
-                (35, 240),
+                (20, 180),
                 cv2.FONT_HERSHEY_SIMPLEX,
-                0.8,
+                0.65,
                 (255, 255, 255),
                 2
             )
@@ -405,9 +401,9 @@ class CallProcessor(VideoProcessorBase):
         cv2.putText(
             image,
             "You",
-            (20, 40),
+            (15, 30),
             cv2.FONT_HERSHEY_SIMPLEX,
-            1,
+            0.8,
             (255, 255, 255),
             2
         )
@@ -451,6 +447,8 @@ class CallProcessor(VideoProcessorBase):
         except Exception:
             pass
 
+
+# Передача звука
 
 class CallAudioProcessor(AudioProcessorBase):
 
@@ -599,18 +597,15 @@ class CallAudioProcessor(AudioProcessorBase):
         )
 
         audio.sample_rate = 48000
-
-        audio.time_base = Fraction(
-            1,
-            48000
-        )
-
+        audio.time_base = Fraction(1, 48000)
         audio.pts = self.pts
 
         self.pts += samples
 
         return audio
 
+
+# Ручное озвучивание
 
 async def generate_audio(text, voice):
 
@@ -651,8 +646,15 @@ def get_voice_audio(word, language):
         generate_audio(text, voice)
     )
 
+    if not audio:
+        raise ValueError(
+            "Не удалось получить аудиозапись."
+        )
+
     return audio, text
 
+
+# Создание комнаты
 
 def create_room():
 
@@ -671,7 +673,6 @@ def load_invitation():
     ):
 
         st.session_state["live_room"] = invited
-
         st.session_state["invite_loaded"] = True
 
 
@@ -685,7 +686,8 @@ def show_invitation(room):
 
         base = st.text_input(
             "Адрес сайта SignAI",
-            placeholder="https://ваш-сайт.streamlit.app"
+            placeholder="https://ваш-сайт.streamlit.app",
+            key="signai_site_address"
         )
 
     if not base:
@@ -697,6 +699,8 @@ def show_invitation(room):
         parts.scheme not in ("http", "https")
         or not parts.netloc
     ):
+
+        st.warning("Введите адрес сайта.")
         return
 
     url = urlunsplit((
@@ -728,6 +732,8 @@ def show_invitation(room):
         "Отправляйте ссылку только собеседнику."
     )
 
+
+# Интерфейс видеозвонка
 
 def show_live_call():
 
@@ -807,12 +813,11 @@ def show_live_call():
     )
 
     st.caption(
-        "Для изменения режима микрофона "
-        "остановите и снова запустите звонок."
+        "Для двустороннего звука включите "
+        "микрофон на обоих устройствах."
     )
 
     model = load_classifier()
-
     detector_data = load_detector_data()
 
     rooms, lock = shared_rooms()
@@ -845,11 +850,11 @@ def show_live_call():
         ),
         media_stream_constraints={
             "video": {
-                "width": {"ideal": 640},
-                "height": {"ideal": 480},
+                "width": {"ideal": 480},
+                "height": {"ideal": 360},
                 "frameRate": {
-                    "ideal": 15,
-                    "max": 20
+                    "ideal": 12,
+                    "max": 15
                 }
             },
             "audio": {
@@ -871,25 +876,7 @@ def show_live_call():
         "🤖 Автоматический перевод жестов"
     )
 
-    auto_voice = st.checkbox(
-        "🔊 Автоматически озвучивать жесты",
-        value=False,
-        key=f"auto_voice_{room}"
-    )
-
-    language = st.radio(
-        "Язык озвучивания",
-        ["Русский", "Қазақша"],
-        horizontal=True,
-        key=f"call_language_{room}"
-    )
-
-    st.caption(
-        "Автоозвучивание воспроизводит перевод "
-        "на вашем устройстве."
-    )
-
-    @st.fragment(run_every="0.7s")
+    @st.fragment(run_every="1s")
     def show_subtitles():
 
         if not ctx.state.playing:
@@ -941,11 +928,6 @@ def show_live_call():
             other_confidence = (
                 other["confidence"]
                 if other else 0
-            )
-
-            gesture_id = (
-                other.get("gesture_id", "")
-                if other else ""
             )
 
         if not connected:
@@ -1020,63 +1002,63 @@ def show_live_call():
 
                 st.info("Ожидание жеста")
 
-        st.divider()
+    show_subtitles()
 
-        st.subheader("🔊 Озвучивание перевода")
+    st.divider()
 
-        saved_word = st.session_state.get(
-            f"last_peer_{room}"
+    # Озвучивание отдельно от обновления субтитров
+
+    with st.expander("🔊 Озвучивание перевода"):
+
+        st.caption(
+            "Озвучьте последнее распознанное "
+            "слово собеседника."
         )
 
-        speak_manually = st.button(
+        language = st.radio(
+            "Язык озвучивания",
+            ["Русский", "Қазақша"],
+            horizontal=True,
+            key=f"call_language_{room}"
+        )
+
+        if st.button(
             "Озвучить последний жест собеседника",
-            disabled=saved_word is None,
             key=f"call_speak_{room}"
-        )
+        ):
 
-        spoken_key = f"spoken_gesture_{room}"
-
-        last_spoken = st.session_state.get(
-            spoken_key,
-            ""
-        )
-
-        speak_auto = (
-            auto_voice
-            and other_word is not None
-            and bool(gesture_id)
-            and gesture_id != last_spoken
-        )
-
-        if speak_manually or speak_auto:
-
-            word_to_speak = (
-                other_word
-                if speak_auto
-                else saved_word
+            saved_word = st.session_state.get(
+                f"last_peer_{room}"
             )
 
-            if speak_auto:
+            if saved_word:
 
-                st.session_state[spoken_key] = (
-                    gesture_id
-                )
+                try:
 
-            try:
+                    with st.spinner(
+                        "Создаём аудиозапись..."
+                    ):
 
-                audio, text = get_voice_audio(
-                    word_to_speak,
-                    language
-                )
+                        audio, text = get_voice_audio(
+                            saved_word,
+                            language
+                        )
 
-                st.session_state[
-                    f"call_audio_{room}"
-                ] = (audio, text)
+                    st.session_state[
+                        f"call_audio_{room}"
+                    ] = (audio, text)
 
-            except Exception as error:
+                except Exception as error:
 
-                st.warning(
-                    f"Ошибка озвучивания: {error}"
+                    st.warning(
+                        f"Ошибка озвучивания: {error}"
+                    )
+
+            else:
+
+                st.info(
+                    "Сначала собеседник должен "
+                    "показать жест."
                 )
 
         saved = st.session_state.get(
@@ -1091,18 +1073,13 @@ def show_live_call():
 
             st.audio(
                 saved[0],
-                format="audio/mp3",
-                autoplay=bool(
-                    speak_auto or speak_manually
-                )
+                format="audio/mp3"
             )
-
-    show_subtitles()
 
     st.divider()
 
     st.caption(
-        "SignAI распознаёт шесть изученных жестов. "
-        "Результаты ИИ могут содержать ошибки. "
-        "Аудиосвязь работает в экспериментальном режиме."
+        "SignAI — учебный прототип. "
+        "ИИ распознаёт шесть изученных жестов. "
+        "Результаты могут содержать ошибки."
     )
