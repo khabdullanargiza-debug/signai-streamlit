@@ -27,6 +27,7 @@ from streamlit_webrtc import (
 )
 
 from recognizer import describe_gesture, train
+from video_call import show_video_call
 
 BASE = Path(__file__).parent
 
@@ -484,7 +485,8 @@ mode = st.radio(
         "Загрузка видео",
         "Живая камера",
         "Общение",
-        "Обучение"
+        "Обучение",
+        "Видеозвонок"
     ],
     horizontal=True
 )
@@ -920,6 +922,13 @@ elif mode == "Обучение":
         "Учебный прототип использует словарь из шести "
         "жестов. Результат ИИ может содержать ошибки."
     )
+
+
+# РЕЖИМ 5. ВИДЕОЗВОНОК
+
+elif mode == "Видеозвонок":
+
+    show_video_call()
 
 
 st.divider()
