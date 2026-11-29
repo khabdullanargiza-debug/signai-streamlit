@@ -8,18 +8,22 @@ import threading
 import numpy as np
 import pandas as pd
 import mediapipe as mp
+import asyncio
+import edge_tts
 
 from pathlib import Path
 from collections import deque
 from tempfile import TemporaryDirectory
 from urllib.request import urlretrieve
+from fractions import Fraction
 
 from recognizer import describe_gesture, train
 
 from streamlit_webrtc import (
     webrtc_streamer,
     WebRtcMode,
-    VideoProcessorBase
+    VideoProcessorBase,
+    AudioProcessorBase
 )
 
 
@@ -81,6 +85,20 @@ def make_detector(data):
 
 
 def get_points(frame, detector, index):
+
+    height, width = frame.shape[:2]
+
+    if max(height, width) > 640:
+
+        scale = 640 / max(height, width)
+
+        frame = cv2.resize(
+            frame,
+            (
+                int(width * scale),
+                int(height * scale)
+            )
+        )
 
     rgb = cv2.cvtColor(
         frame,
@@ -230,9 +248,7 @@ class CallProcessor(VideoProcessorBase):
 
         now = time.monotonic()
 
-        # Распознавание жестов
-
-        if now - self.last_sample >= 0.1:
+        if now - self.last_sample >= 0.12:
 
             self.last_sample = now
             self.index += 1
@@ -246,7 +262,6 @@ class CallProcessor(VideoProcessorBase):
             if rows:
 
                 self.history.append((now, rows))
-
                 self.last_hand = now
 
             while (
@@ -262,7 +277,7 @@ class CallProcessor(VideoProcessorBase):
 
             if (
                 len(self.history) >= 8
-                and now - self.last_prediction >= 0.5
+                and now - self.last_prediction >= 0.6
             ):
 
                 self.last_prediction = now
@@ -283,22 +298,18 @@ class CallProcessor(VideoProcessorBase):
                     if word:
 
                         self.word = word
-
                         self.confidence = confidence
-
                         self.last_word_time = now
 
                 except ValueError:
                     pass
 
-        if now - self.last_word_time > 5:
+        if now - self.last_word_time > 6:
 
             self.word = None
             self.confidence = 0
 
         image = fit_frame(original)
-
-        # Передача видео и перевода
 
         with self.lock:
 
@@ -333,12 +344,19 @@ class CallProcessor(VideoProcessorBase):
 
                 full = False
 
-                members[self.user] = {
+                member = members.setdefault(
+                    self.user,
+                    {
+                        "audio": deque(maxlen=8)
+                    }
+                )
+
+                member.update({
                     "frame": image.copy(),
                     "time": now,
                     "word": self.word,
                     "confidence": self.confidence
-                }
+                })
 
                 other = next(
                     (
@@ -422,6 +440,184 @@ class CallProcessor(VideoProcessorBase):
             pass
 
 
+class CallAudioProcessor(AudioProcessorBase):
+
+    def __init__(
+        self,
+        room,
+        user,
+        rooms,
+        lock
+    ):
+
+        self.room = room
+        self.user = user
+        self.rooms = rooms
+        self.lock = lock
+
+        self.resampler = av.AudioResampler(
+            format="s16",
+            layout="mono",
+            rate=48000
+        )
+
+        self.buffer = np.empty(
+            0,
+            dtype=np.int16
+        )
+
+        self.peer = None
+        self.pts = 0
+
+
+    def recv(self, frame):
+
+        now = time.monotonic()
+
+        converted = self.resampler.resample(frame)
+
+        samples = max(
+            1,
+            round(
+                frame.samples * 48000
+                / (frame.sample_rate or 48000)
+            )
+        )
+
+        received = []
+
+        with self.lock:
+
+            members = self.rooms.get(
+                self.room,
+                {}
+            )
+
+            own = members.get(self.user)
+
+            if own is not None:
+
+                if now - own["time"] <= 5:
+
+                    peer_id = next(
+                        (
+                            uid
+                            for uid, data in members.items()
+                            if uid != self.user
+                            and now - data["time"] <= 5
+                        ),
+                        None
+                    )
+
+                    if peer_id != self.peer:
+
+                        self.peer = peer_id
+
+                        self.buffer = np.empty(
+                            0,
+                            dtype=np.int16
+                        )
+
+                        own["audio"].clear()
+
+                    if peer_id is not None:
+
+                        peer = members[peer_id]
+
+                        for audio_frame in converted:
+
+                            peer["audio"].append((
+                                now,
+                                audio_frame.to_ndarray()
+                                .reshape(-1)
+                                .copy()
+                            ))
+
+                        while own["audio"]:
+
+                            stamp, data = (
+                                own["audio"].popleft()
+                            )
+
+                            if now - stamp <= 0.25:
+
+                                received.append(data)
+
+            else:
+
+                self.peer = None
+
+                self.buffer = np.empty(
+                    0,
+                    dtype=np.int16
+                )
+
+        if received:
+
+            self.buffer = np.concatenate(
+                [self.buffer] + received
+            )
+
+        self.buffer = self.buffer[-4800:]
+
+        output = np.zeros(
+            samples,
+            dtype=np.int16
+        )
+
+        count = min(
+            samples,
+            len(self.buffer)
+        )
+
+        if count:
+
+            output[:count] = (
+                self.buffer[:count]
+            )
+
+            self.buffer = (
+                self.buffer[count:]
+            )
+
+        audio = av.AudioFrame.from_ndarray(
+            output.reshape(1, -1),
+            format="s16",
+            layout="mono"
+        )
+
+        audio.sample_rate = 48000
+
+        audio.time_base = Fraction(
+            1,
+            48000
+        )
+
+        audio.pts = self.pts
+
+        self.pts += samples
+
+        return audio
+
+
+async def generate_audio(text, voice):
+
+    communicate = edge_tts.Communicate(
+        text,
+        voice
+    )
+
+    audio = bytearray()
+
+    async for chunk in communicate.stream():
+
+        if chunk["type"] == "audio":
+
+            audio.extend(chunk["data"])
+
+    return bytes(audio)
+
+
 def create_room():
 
     st.session_state["live_room"] = (
@@ -436,8 +632,8 @@ def show_live_call():
     )
 
     st.write(
-        "Общайтесь через видеосвязь "
-        "и переводите жесты в реальном времени."
+        "Общайтесь через видеосвязь, "
+        "используйте голос и жестовый язык."
     )
 
     if "live_room" not in st.session_state:
@@ -490,20 +686,27 @@ def show_live_call():
         "Комната готова к подключению"
     )
 
-    st.code(
-        room,
-        language=None
-    )
+    st.code(room, language=None)
 
     st.info(
         "Отправьте код собеседнику. "
-        "Он должен открыть SignAI, "
-        "ввести этот код и нажать START."
+        "Оба участника должны нажать START."
     )
 
     st.caption(
-        "Видео обрабатывается сервером SignAI. "
-        "Не публикуйте код комнаты."
+        "Видео и звук передаются через сервер "
+        "SignAI. Не публикуйте код комнаты."
+    )
+
+    microphone = st.checkbox(
+        "🎙️ Использовать микрофон",
+        value=True,
+        key="call_microphone"
+    )
+
+    st.caption(
+        "Для изменения режима микрофона "
+        "остановите и снова запустите звонок."
     )
 
     model = load_classifier()
@@ -532,15 +735,34 @@ def show_live_call():
             rooms,
             lock
         ),
+        audio_processor_factory=lambda: CallAudioProcessor(
+            room,
+            user,
+            rooms,
+            lock
+        ),
         media_stream_constraints={
-            "video": True,
-            "audio": False
+            "video": {
+                "width": {"ideal": 640},
+                "height": {"ideal": 480},
+                "frameRate": {
+                    "ideal": 15,
+                    "max": 20
+                }
+            },
+            "audio": {
+                "echoCancellation": True,
+                "noiseSuppression": True,
+                "autoGainControl": True
+            } if microphone else False
         },
         async_processing=False
     )
 
     st.caption(
-        "Слева — вы, справа — собеседник."
+        "Слева — вы, справа — собеседник. "
+        "Для двустороннего звука включите "
+        "микрофон на обоих устройствах."
     )
 
     st.divider()
@@ -549,7 +771,7 @@ def show_live_call():
         "🤖 Автоматический перевод жестов"
     )
 
-    @st.fragment(run_every="0.5s")
+    @st.fragment(run_every="0.7s")
     def show_subtitles():
 
         if not ctx.state.playing:
@@ -644,9 +866,7 @@ def show_live_call():
 
             else:
 
-                st.info(
-                    "Покажите жест"
-                )
+                st.info("Покажите жест")
 
         with col2:
 
@@ -669,18 +889,86 @@ def show_live_call():
                     f"Оценка ИИ: {other_confidence:.1%}"
                 )
 
+                st.session_state[
+                    f"last_peer_{room}"
+                ] = other_word
+
             else:
 
-                st.info(
-                    "Ожидание жеста"
+                st.info("Ожидание жеста")
+
+        st.divider()
+
+        st.subheader("🔊 Озвучивание перевода")
+
+        saved_word = st.session_state.get(
+            f"last_peer_{room}"
+        )
+
+        language = st.radio(
+            "Язык озвучивания",
+            ["Русский", "Қазақша"],
+            horizontal=True,
+            key=f"call_language_{room}"
+        )
+
+        if st.button(
+            "Озвучить последний жест собеседника",
+            disabled=saved_word is None,
+            key=f"call_speak_{room}"
+        ):
+
+            if language == "Русский":
+
+                text = saved_word
+                voice = "ru-RU-SvetlanaNeural"
+
+            else:
+
+                text = TRANSLATIONS.get(
+                    saved_word,
+                    saved_word
                 )
+
+                voice = "kk-KZ-AigulNeural"
+
+            try:
+
+                audio = asyncio.run(
+                    generate_audio(text, voice)
+                )
+
+                st.session_state[
+                    f"call_audio_{room}"
+                ] = (audio, text)
+
+            except Exception as error:
+
+                st.warning(
+                    f"Ошибка озвучивания: {error}"
+                )
+
+        saved = st.session_state.get(
+            f"call_audio_{room}"
+        )
+
+        if saved:
+
+            st.caption(
+                f"Озвучено: {saved[1]}"
+            )
+
+            st.audio(
+                saved[0],
+                format="audio/mp3"
+            )
 
     show_subtitles()
 
     st.divider()
 
     st.caption(
-        "ИИ распознаёт шесть изученных жестов. "
-        "Результаты могут содержать ошибки. "
-        "Передача звука пока не подключена."
+        "SignAI распознаёт шесть изученных жестов. "
+        "Результаты ИИ могут содержать ошибки. "
+        "Аудиосвязь работает в экспериментальном режиме."
     )
