@@ -42,11 +42,10 @@ st.set_page_config(
 )
 
 
-# ДИЗАЙН
+# ДИЗАЙН SIGNAI
 
 st.markdown("""
 <style>
-
 .stApp {
     background-color: #F5F7FC;
     color: #20243C;
@@ -73,12 +72,18 @@ p, label {
     border-radius: 14px;
     font-weight: 600;
     border: 1px solid #DADDF0;
+    background-color: #FFFFFF;
+    color: #41465D;
 }
 
 .stButton > button[kind="primary"] {
     background-color: #6255D9;
-    color: white;
+    color: #FFFFFF !important;
     border: none;
+}
+
+.stButton > button[kind="primary"] p {
+    color: #FFFFFF !important;
 }
 
 .stButton > button:hover {
@@ -88,7 +93,7 @@ p, label {
 
 .stButton > button[kind="primary"]:hover {
     background-color: #5143C4;
-    color: white;
+    color: #FFFFFF !important;
 }
 
 .stLinkButton > a {
@@ -112,7 +117,10 @@ p, label {
 
 [data-testid="stExpander"] {
     border-radius: 14px;
-    background-color: #FFFFFF;
+}
+
+[data-testid="stVerticalBlockBorderWrapper"] {
+    border-radius: 18px;
 }
 
 .signai-hero {
@@ -128,9 +136,10 @@ p, label {
 }
 
 .signai-logo {
-    font-size: 35px;
+    font-size: 38px;
     font-weight: 800;
     letter-spacing: -1px;
+    color: white;
 }
 
 .signai-tag {
@@ -140,13 +149,15 @@ p, label {
     padding: 6px 14px;
     font-size: 12px;
     margin-top: 15px;
+    color: white;
 }
 
 .signai-title {
-    font-size: 30px;
+    font-size: 32px;
     font-weight: 750;
     margin-top: 22px;
     margin-bottom: 10px;
+    color: white;
 }
 
 .signai-description {
@@ -163,16 +174,6 @@ p, label {
     color: #20243C;
 }
 
-.signai-info {
-    background: #EBE9FC;
-    padding: 16px 20px;
-    border-radius: 14px;
-    color: #5143A5;
-    font-size: 14px;
-    margin-top: 15px;
-    margin-bottom: 18px;
-}
-
 .signai-footer {
     text-align: center;
     padding-top: 20px;
@@ -182,7 +183,6 @@ p, label {
 }
 
 @media (max-width: 600px) {
-
     .block-container {
         padding-top: 1rem;
         padding-left: 1rem;
@@ -204,6 +204,12 @@ p, label {
 
     .signai-description {
         font-size: 14px;
+    }
+}
+
+@media (prefers-color-scheme: dark) {
+    .stApp {
+        background-color: #F5F7FC;
     }
 }
 
@@ -845,32 +851,25 @@ def change_mode(mode):
     st.session_state.signai_mode = mode
 
 
-# ШАПКА САЙТА
+# ИСПРАВЛЕННАЯ ШАПКА САЙТА
 
-st.markdown("""
-<div class="signai-hero">
-
-    <div class="signai-logo">
-        👋 SignAI
-    </div>
-
-    <div class="signai-tag">
-        QUADRA AI · ИСКУССТВЕННЫЙ ИНТЕЛЛЕКТ
-    </div>
-
-    <div class="signai-title">
-        Общение без барьеров
-    </div>
-
-    <div class="signai-description">
-        Распознавайте жестовый язык,
-        общайтесь по видеосвязи и изучайте
-        новые жесты с помощью искусственного
-        интеллекта.
-    </div>
-
-</div>
-""", unsafe_allow_html=True)
+st.markdown(
+    '<div class="signai-hero">'
+    '<div class="signai-logo">👋 SignAI</div>'
+    '<div class="signai-tag">'
+    'QUADRA AI · ИСКУССТВЕННЫЙ ИНТЕЛЛЕКТ'
+    '</div>'
+    '<div class="signai-title">'
+    'Общение без барьеров'
+    '</div>'
+    '<div class="signai-description">'
+    'Распознавайте жестовый язык, общайтесь '
+    'по видеосвязи и изучайте новые жесты '
+    'с помощью искусственного интеллекта.'
+    '</div>'
+    '</div>',
+    unsafe_allow_html=True
+)
 
 
 # ГЛАВНОЕ МЕНЮ
@@ -912,11 +911,9 @@ st.divider()
 
 if mode == "Главная":
 
-    st.markdown("""
-    <div class="signai-section">
-        Возможности SignAI
-    </div>
-    """, unsafe_allow_html=True)
+    st.subheader(
+        "Возможности SignAI"
+    )
 
     col1, col2 = st.columns(2)
 
@@ -1002,7 +999,7 @@ if mode == "Главная":
         st.write(
             "Преобразовывайте речь в текст, "
             "озвучивайте распознанные жесты "
-            "и отправляйте текстовые ответы."
+            "и показывайте текстовые ответы."
         )
 
         st.button(
@@ -1639,26 +1636,19 @@ elif mode == "Видеозвонок":
     show_live_call()
 
 
-# НИЖНЯЯ ЧАСТЬ САЙТА
+# ИСПРАВЛЕННАЯ НИЖНЯЯ ЧАСТЬ САЙТА
 
 st.divider()
 
-st.markdown("""
-<div class="signai-footer">
-
-    <strong>SignAI — Общение без барьеров</strong>
-
-    <br>
-
-    QUADRA AI · КазГАСА · 2026
-
-    <br>
-
-    Учебный проект по искусственному интеллекту
-
-    <br>
-
-    Результаты распознавания могут содержать ошибки.
-
-</div>
-""", unsafe_allow_html=True)
+st.markdown(
+    '<div class="signai-footer">'
+    '<strong>SignAI — Общение без барьеров</strong>'
+    '<br>'
+    'QUADRA AI · КазГАСА · 2026'
+    '<br>'
+    'Учебный проект по искусственному интеллекту'
+    '<br>'
+    'Результаты распознавания могут содержать ошибки.'
+    '</div>',
+    unsafe_allow_html=True
+)
