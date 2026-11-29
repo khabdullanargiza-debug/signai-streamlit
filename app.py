@@ -28,6 +28,7 @@ from streamlit_webrtc import (
 
 from recognizer import describe_gesture, train
 from video_call import show_video_call
+from live_call import show_live_call
 
 BASE = Path(__file__).parent
 
@@ -486,7 +487,8 @@ mode = st.radio(
         "Живая камера",
         "Общение",
         "Обучение",
-        "Видеозвонок"
+        "Видеозвонок",
+        "Видеозвонок SignAI"
     ],
     horizontal=True
 )
@@ -924,11 +926,18 @@ elif mode == "Обучение":
     )
 
 
-# РЕЖИМ 5. ВИДЕОЗВОНОК
+# РЕЖИМ 5. ВИДЕОЗВОНОК JITSI
 
 elif mode == "Видеозвонок":
 
     show_video_call()
+
+
+# РЕЖИМ 6. ВИДЕОЗВОНОК ВНУТРИ SIGNAI
+
+elif mode == "Видеозвонок SignAI":
+
+    show_live_call()
 
 
 st.divider()
