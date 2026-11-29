@@ -4,6 +4,12 @@ import secrets
 import re
 
 
+def create_room():
+    st.session_state["call_room_input"] = (
+        "SignAI-" + secrets.token_hex(12)
+    )
+
+
 def show_video_call():
 
     st.subheader("📹 Видеозвонок")
@@ -13,22 +19,19 @@ def show_video_call():
         "собеседника для общения."
     )
 
-    if "call_room" not in st.session_state:
-        st.session_state.call_room = ""
+    if "call_room_input" not in st.session_state:
+        st.session_state["call_room_input"] = ""
 
-    if st.button(
+    st.button(
         "Создать видеозвонок",
-        type="primary"
-    ):
-        st.session_state.call_room = (
-            "SignAI-" + secrets.token_hex(12)
-        )
+        type="primary",
+        on_click=create_room
+    )
 
     room = st.text_input(
         "Код комнаты",
-        value=st.session_state.call_room,
         key="call_room_input"
-    )
+    ).strip()
 
     if room:
 
@@ -40,7 +43,7 @@ def show_video_call():
 
         url = f"https://meet.jit.si/{room}"
 
-        st.success("Комната готова к подключению")
+        st.success("Ссылка на видеозвонок создана!")
 
         st.caption(
             "Отправьте эту ссылку собеседнику"
