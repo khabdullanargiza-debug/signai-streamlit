@@ -10,11 +10,13 @@ import pandas as pd
 import mediapipe as mp
 import asyncio
 import edge_tts
+import re
 
 from pathlib import Path
 from collections import deque
 from tempfile import TemporaryDirectory
 from urllib.request import urlretrieve
+from urllib.parse import urlencode, urlsplit, urlunsplit
 from fractions import Fraction
 
 from recognizer import describe_gesture, train
@@ -239,6 +241,8 @@ class CallProcessor(VideoProcessorBase):
         self.word = None
         self.confidence = 0
 
+        self.gesture_id = ""
+
 
     def recv(self, frame):
 
@@ -297,6 +301,12 @@ class CallProcessor(VideoProcessorBase):
 
                     if word:
 
+                        if word != self.word:
+
+                            self.gesture_id = (
+                                secrets.token_hex(8)
+                            )
+
                         self.word = word
                         self.confidence = confidence
                         self.last_word_time = now
@@ -308,6 +318,7 @@ class CallProcessor(VideoProcessorBase):
 
             self.word = None
             self.confidence = 0
+            self.gesture_id = ""
 
         image = fit_frame(original)
 
@@ -355,7 +366,8 @@ class CallProcessor(VideoProcessorBase):
                     "frame": image.copy(),
                     "time": now,
                     "word": self.word,
-                    "confidence": self.confidence
+                    "confidence": self.confidence,
+                    "gesture_id": self.gesture_id
                 })
 
                 other = next(
@@ -618,10 +630,102 @@ async def generate_audio(text, voice):
     return bytes(audio)
 
 
+@st.cache_data(show_spinner=False)
+def get_voice_audio(word, language):
+
+    if language == "Русский":
+
+        text = word
+        voice = "ru-RU-SvetlanaNeural"
+
+    else:
+
+        text = TRANSLATIONS.get(
+            word,
+            word
+        )
+
+        voice = "kk-KZ-AigulNeural"
+
+    audio = asyncio.run(
+        generate_audio(text, voice)
+    )
+
+    return audio, text
+
+
 def create_room():
 
     st.session_state["live_room"] = (
         secrets.token_hex(16)
+    )
+
+
+def load_invitation():
+
+    invited = st.query_params.get("room", "")
+
+    if (
+        re.fullmatch(r"[a-f0-9]{32}", invited)
+        and not st.session_state.get("invite_loaded")
+    ):
+
+        st.session_state["live_room"] = invited
+
+        st.session_state["invite_loaded"] = True
+
+
+def show_invitation(room):
+
+    st.markdown("### 🔗 Пригласить собеседника")
+
+    base = getattr(st.context, "url", None)
+
+    if not base:
+
+        base = st.text_input(
+            "Адрес сайта SignAI",
+            placeholder="https://ваш-сайт.streamlit.app"
+        )
+
+    if not base:
+        return
+
+    parts = urlsplit(base)
+
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.netloc
+    ):
+        return
+
+    url = urlunsplit((
+        parts.scheme,
+        parts.netloc,
+        parts.path,
+        urlencode({"room": room}),
+        ""
+    ))
+
+    st.code(url, language=None)
+
+    whatsapp = (
+        "https://wa.me/?"
+        + urlencode({
+            "text": (
+                "Присоединяйся к видеозвонку "
+                "SignAI: " + url
+            )
+        })
+    )
+
+    st.link_button(
+        "💬 Отправить приглашение в WhatsApp",
+        whatsapp
+    )
+
+    st.caption(
+        "Отправляйте ссылку только собеседнику."
     )
 
 
@@ -635,6 +739,8 @@ def show_live_call():
         "Общайтесь через видеосвязь, "
         "используйте голос и жестовый язык."
     )
+
+    load_invitation()
 
     if "live_room" not in st.session_state:
 
@@ -666,13 +772,7 @@ def show_live_call():
 
         return
 
-    if (
-        len(room) != 32
-        or any(
-            c not in "0123456789abcdef"
-            for c in room
-        )
-    ):
+    if not re.fullmatch(r"[a-f0-9]{32}", room):
 
         st.warning(
             "Введите корректный код комнаты."
@@ -688,9 +788,11 @@ def show_live_call():
 
     st.code(room, language=None)
 
+    show_invitation(room)
+
     st.info(
-        "Отправьте код собеседнику. "
-        "Оба участника должны нажать START."
+        "Оба участника должны нажать START "
+        "и разрешить доступ к камере."
     )
 
     st.caption(
@@ -760,15 +862,31 @@ def show_live_call():
     )
 
     st.caption(
-        "Слева — вы, справа — собеседник. "
-        "Для двустороннего звука включите "
-        "микрофон на обоих устройствах."
+        "Слева — вы, справа — собеседник."
     )
 
     st.divider()
 
     st.subheader(
         "🤖 Автоматический перевод жестов"
+    )
+
+    auto_voice = st.checkbox(
+        "🔊 Автоматически озвучивать жесты",
+        value=False,
+        key=f"auto_voice_{room}"
+    )
+
+    language = st.radio(
+        "Язык озвучивания",
+        ["Русский", "Қазақша"],
+        horizontal=True,
+        key=f"call_language_{room}"
+    )
+
+    st.caption(
+        "Автоозвучивание воспроизводит перевод "
+        "на вашем устройстве."
     )
 
     @st.fragment(run_every="0.7s")
@@ -823,6 +941,11 @@ def show_live_call():
             other_confidence = (
                 other["confidence"]
                 if other else 0
+            )
+
+            gesture_id = (
+                other.get("gesture_id", "")
+                if other else ""
             )
 
         if not connected:
@@ -905,37 +1028,45 @@ def show_live_call():
             f"last_peer_{room}"
         )
 
-        language = st.radio(
-            "Язык озвучивания",
-            ["Русский", "Қазақша"],
-            horizontal=True,
-            key=f"call_language_{room}"
-        )
-
-        if st.button(
+        speak_manually = st.button(
             "Озвучить последний жест собеседника",
             disabled=saved_word is None,
             key=f"call_speak_{room}"
-        ):
+        )
 
-            if language == "Русский":
+        spoken_key = f"spoken_gesture_{room}"
 
-                text = saved_word
-                voice = "ru-RU-SvetlanaNeural"
+        last_spoken = st.session_state.get(
+            spoken_key,
+            ""
+        )
 
-            else:
+        speak_auto = (
+            auto_voice
+            and other_word is not None
+            and bool(gesture_id)
+            and gesture_id != last_spoken
+        )
 
-                text = TRANSLATIONS.get(
-                    saved_word,
-                    saved_word
+        if speak_manually or speak_auto:
+
+            word_to_speak = (
+                other_word
+                if speak_auto
+                else saved_word
+            )
+
+            if speak_auto:
+
+                st.session_state[spoken_key] = (
+                    gesture_id
                 )
-
-                voice = "kk-KZ-AigulNeural"
 
             try:
 
-                audio = asyncio.run(
-                    generate_audio(text, voice)
+                audio, text = get_voice_audio(
+                    word_to_speak,
+                    language
                 )
 
                 st.session_state[
@@ -960,7 +1091,10 @@ def show_live_call():
 
             st.audio(
                 saved[0],
-                format="audio/mp3"
+                format="audio/mp3",
+                autoplay=bool(
+                    speak_auto or speak_manually
+                )
             )
 
     show_subtitles()
