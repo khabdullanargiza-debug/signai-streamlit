@@ -4,6 +4,7 @@ from tempfile import TemporaryDirectory
 from urllib.request import urlretrieve
 from collections import deque
 import time
+import threading
 
 import av
 import cv2
@@ -35,15 +36,6 @@ TRANSLATIONS = {
     "Любовь": "Махаббат",
     "Как дела?": "Қалың қалай?",
     "Здравствуйте": "Сәлеметсіз бе",
-}
-
-ENGLISH = {
-    "Спасибо": "Thank you",
-    "Привет": "Hello",
-    "Пока": "Goodbye",
-    "Любовь": "Love",
-    "Как дела?": "How are you?",
-    "Здравствуйте": "Greetings",
 }
 
 
@@ -78,6 +70,7 @@ def make_detector(data):
 
 
 def get_points(frame, detector, index):
+
     rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
 
     result = detector.detect(
@@ -199,13 +192,17 @@ class LiveRecognizer(VideoProcessorBase):
         self.detector = make_detector(data)
 
         self.history = deque()
+
         self.last_sample = 0
         self.last_prediction = 0
         self.last_hand = 0
+
         self.index = 0
 
         self.word = None
         self.confidence = 0
+
+        self.lock = threading.Lock()
 
     def recv(self, frame):
 
@@ -235,9 +232,12 @@ class LiveRecognizer(VideoProcessorBase):
                 self.history.popleft()
 
             if now - self.last_hand > 0.8:
+
                 self.history.clear()
-                self.word = None
-                self.confidence = 0
+
+                with self.lock:
+                    self.word = None
+                    self.confidence = 0
 
             if (
                 len(self.history) >= 8
@@ -262,51 +262,35 @@ class LiveRecognizer(VideoProcessorBase):
                         confidence >= 0.65
                         and confidence - second >= 0.20
                     ):
-                        self.word = word
-                        self.confidence = confidence
+
+                        with self.lock:
+                            self.word = word
+                            self.confidence = confidence
+
                     else:
-                        self.word = None
+
+                        with self.lock:
+                            self.word = None
+                            self.confidence = 0
 
                 except ValueError:
-                    self.word = None
 
-        if self.word:
-
-            label = (
-                f"{ENGLISH.get(self.word, '')} "
-                f"{self.confidence:.0%}"
-            )
-
-            color = (50, 220, 100)
-
-        else:
-            label = "Show a gesture..."
-            color = (255, 255, 255)
-
-        cv2.rectangle(
-            image,
-            (0, 0),
-            (image.shape[1], 65),
-            (25, 25, 25),
-            -1
-        )
-
-        cv2.putText(
-            image,
-            label,
-            (15, 42),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.9,
-            color,
-            2
-        )
+                    with self.lock:
+                        self.word = None
+                        self.confidence = 0
 
         return av.VideoFrame.from_ndarray(
             image,
             format="bgr24"
         )
 
+    def get_result(self):
+
+        with self.lock:
+            return self.word, self.confidence
+
     def __del__(self):
+
         try:
             self.detector.close()
         except Exception:
@@ -364,18 +348,29 @@ if mode == "Загрузка видео":
                     total_frames
                 ) = recognize(clip)
 
-            st.subheader("Результат")
+            st.subheader("Результат распознавания")
 
             if (
                 confidence >= 0.65
                 and confidence - second >= 0.20
             ):
 
-                st.success(
-                    f"{word} / {TRANSLATIONS.get(word, word)}"
-                )
+                st.success("Жест распознан")
+
+                col1, col2 = st.columns(2)
+
+                with col1:
+                    st.caption("Русский")
+                    st.header(word)
+
+                with col2:
+                    st.caption("Қазақша")
+                    st.header(
+                        TRANSLATIONS.get(word, word)
+                    )
 
             else:
+
                 st.warning(
                     "Не удалось уверенно распознать жест."
                 )
@@ -441,30 +436,46 @@ elif mode == "Живая камера":
         async_processing=False
     )
 
-    @st.fragment(run_every="0.7s")
+    st.subheader("Перевод жеста")
+
+    @st.fragment(run_every="0.5s")
     def live_result():
 
         processor = ctx.video_processor
 
-        if (
-            ctx.state.playing
-            and processor is not None
-            and processor.word
-        ):
+        if ctx.state.playing and processor is not None:
 
-            word = processor.word
+            word, confidence = processor.get_result()
 
-            st.success(
-                f"{word} / {TRANSLATIONS.get(word, word)}"
-            )
+            if word:
 
-            st.caption(
-                f"Оценка классификатора: "
-                f"{processor.confidence:.1%}"
-            )
+                st.success("Жест распознан")
+
+                col1, col2 = st.columns(2)
+
+                with col1:
+                    st.caption("Русский")
+                    st.header(word)
+
+                with col2:
+                    st.caption("Қазақша")
+                    st.header(
+                        TRANSLATIONS.get(word, word)
+                    )
+
+                st.caption(
+                    f"Оценка классификатора: "
+                    f"{confidence:.1%}"
+                )
+
+                st.progress(float(confidence))
+
+            else:
+                st.info("Покажите жест перед камерой.")
 
         else:
-            st.write("Ожидаем жест...")
+
+            st.info("Включите камеру для распознавания.")
 
     live_result()
 
