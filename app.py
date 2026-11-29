@@ -42,6 +42,15 @@ TRANSLATIONS = {
     "Здравствуйте": "Сәлеметсіз бе",
 }
 
+LESSONS = {
+    "Спасибо": "spasibo.mp4",
+    "Привет": "privet.mp4",
+    "Пока": "poka.mp4",
+    "Любовь": "love.mp4",
+    "Как дела?": "kak_dela.mp4",
+    "Здравствуйте": "zdravstvuyte.mp4"
+}
+
 
 @st.cache_resource
 def classifier():
@@ -57,6 +66,7 @@ def model_bytes():
 
 
 async def generate_audio(text, voice):
+
     communicate = edge_tts.Communicate(text, voice)
     audio = bytearray()
 
@@ -76,17 +86,18 @@ def voice_panel(word, key):
         key=f"language_{key}"
     )
 
+    if language == "Русский":
+        text = word
+        voice = "ru-RU-SvetlanaNeural"
+    else:
+        text = TRANSLATIONS.get(word, word)
+        voice = "kk-KZ-AigulNeural"
+
     if st.button(
         "🔊 Озвучить перевод",
         key=f"speak_{key}"
     ):
         try:
-            if language == "Русский":
-                text = word
-                voice = "ru-RU-SvetlanaNeural"
-            else:
-                text = TRANSLATIONS.get(word, word)
-                voice = "kk-KZ-AigulNeural"
 
             audio = asyncio.run(
                 generate_audio(text, voice)
@@ -103,7 +114,7 @@ def voice_panel(word, key):
 
     saved = st.session_state.get(f"audio_{key}")
 
-    if saved:
+    if saved and saved[1] == text:
         st.caption(f"Озвучено: {saved[1]}")
         st.audio(saved[0], format="audio/mp3")
 
@@ -399,7 +410,8 @@ mode = st.radio(
     [
         "Загрузка видео",
         "Живая камера",
-        "Общение"
+        "Общение",
+        "Обучение"
     ],
     horizontal=True
 )
@@ -411,6 +423,8 @@ st.caption(
 if "last_word" not in st.session_state:
     st.session_state.last_word = None
 
+
+# РЕЖИМ 1. ЗАГРУЗКА ВИДЕО
 
 if mode == "Загрузка видео":
 
@@ -489,6 +503,8 @@ if mode == "Загрузка видео":
                 st.write(f"{label}: {score:.1%}")
                 st.progress(float(score))
 
+
+# РЕЖИМ 2. ЖИВАЯ КАМЕРА
 
 elif mode == "Живая камера":
 
@@ -574,6 +590,8 @@ elif mode == "Живая камера":
 
     live_voice()
 
+
+# РЕЖИМ 3. ОБЩЕНИЕ
 
 elif mode == "Общение":
 
@@ -688,6 +706,160 @@ elif mode == "Общение":
         st.caption("Ответ собеседника")
 
         st.header(st.session_state.reply_text)
+
+
+# РЕЖИМ 4. ОБУЧЕНИЕ
+
+elif mode == "Обучение":
+
+    st.subheader("📚 Изучение жестового языка")
+
+    st.write(
+        "Выберите жест, посмотрите обучающее видео "
+        "и попробуйте повторить движение."
+    )
+
+    if "completed_lessons" not in st.session_state:
+        st.session_state.completed_lessons = set()
+
+    completed = st.session_state.completed_lessons
+
+    st.caption(
+        f"Пройдено уроков: {len(completed)} из 6"
+    )
+
+    st.progress(len(completed) / 6)
+
+    selected = st.selectbox(
+        "Выберите жест для изучения",
+        list(LESSONS.keys())
+    )
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        st.caption("Русский")
+        st.header(selected)
+
+    with col2:
+        st.caption("Қазақша")
+        st.header(TRANSLATIONS[selected])
+
+    st.subheader("Обучающее видео")
+
+    video_path = BASE / LESSONS[selected]
+
+    if video_path.exists():
+
+        st.video(
+            str(video_path),
+            format="video/mp4"
+        )
+
+    else:
+
+        st.warning(
+            f"Видео {LESSONS[selected]} не найдено."
+        )
+
+    voice_panel(selected, "lesson")
+
+    st.divider()
+
+    st.subheader("🎯 Проверь себя")
+
+    st.write(
+        "Повторите изученный жест, запишите видео "
+        "и загрузите его для проверки."
+    )
+
+    practice = st.file_uploader(
+        "Загрузите свой жест",
+        type=["mp4", "mov", "m4v", "webm"],
+        key=f"practice_{selected}"
+    )
+
+    if st.button(
+        "Проверить мой жест",
+        type="primary",
+        disabled=practice is None
+    ):
+
+        try:
+
+            with st.spinner("Проверяем жест..."):
+
+                word, confidence, second, _, _, _ = (
+                    recognize(practice)
+                )
+
+            if (
+                confidence >= 0.65
+                and confidence - second >= 0.20
+            ):
+
+                if word == selected:
+
+                    st.success(
+                        "Отлично! Модель распознала "
+                        "изучаемый жест!"
+                    )
+
+                    st.session_state.completed_lessons.add(
+                        selected
+                    )
+
+                    st.balloons()
+
+                else:
+
+                    st.warning(
+                        f"Модель распознала: {word}. "
+                        "Посмотрите урок и попробуйте снова."
+                    )
+
+                st.caption(
+                    f"Оценка классификатора: "
+                    f"{confidence:.1%}"
+                )
+
+            else:
+
+                st.info(
+                    "Не удалось уверенно определить жест. "
+                    "Попробуйте ещё раз."
+                )
+
+        except Exception as error:
+
+            st.warning(str(error))
+
+    st.divider()
+
+    st.subheader("Ваши результаты")
+
+    for word in LESSONS:
+
+        if word in completed:
+            st.write(f"✅ {word} — {TRANSLATIONS[word]}")
+        else:
+            st.write(f"⬜ {word} — {TRANSLATIONS[word]}")
+
+    if len(completed) == 6:
+
+        st.success(
+            "Поздравляем! Вы прошли все шесть уроков!"
+        )
+
+    if st.button("Начать обучение заново"):
+
+        st.session_state.completed_lessons = set()
+        st.rerun()
+
+    st.caption(
+        "Учебный прототип использует словарь из шести "
+        "жестов. Результат ИИ может содержать ошибки."
+    )
 
 
 st.divider()
