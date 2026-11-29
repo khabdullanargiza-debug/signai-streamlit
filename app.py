@@ -43,12 +43,12 @@ TRANSLATIONS = {
 }
 
 LESSONS = {
-    "Спасибо": "spasibo.mp4",
-    "Привет": "privet.mp4",
-    "Пока": "poka.mp4",
-    "Любовь": "love.mp4",
-    "Как дела?": "kak_dela.mp4",
-    "Здравствуйте": "zdravstvuyte.mp4"
+    "Спасибо": "spasibo[1].mp4",
+    "Привет": "privet[1].mp4",
+    "Пока": "poka[1].mp4",
+    "Любовь": "love[1].mp4",
+    "Как дела?": "kak_dela[1].mp4",
+    "Здравствуйте": "zdravstvuyte[1].mp4"
 }
 
 
@@ -237,6 +237,7 @@ def recognize(upload):
             video.set(cv2.CAP_PROP_ORIENTATION_AUTO, 1)
 
         try:
+
             with make_detector(model_bytes()) as detector:
 
                 while True:
