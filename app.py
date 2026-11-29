@@ -4,11 +4,13 @@ from tempfile import TemporaryDirectory
 from urllib.request import urlretrieve
 from urllib.parse import quote
 from collections import deque
+
 import time
 import threading
 import asyncio
 import io
 import base64
+import re
 
 import av
 import cv2
@@ -27,8 +29,189 @@ from streamlit_webrtc import (
 )
 
 from recognizer import describe_gesture, train
-from video_call import show_video_call
 from live_call import show_live_call
+
+
+# НАСТРОЙКИ ПРИЛОЖЕНИЯ
+
+st.set_page_config(
+    page_title="SignAI — Общение без барьеров",
+    page_icon="👋",
+    layout="wide",
+    initial_sidebar_state="collapsed"
+)
+
+
+# ДИЗАЙН
+
+st.markdown("""
+<style>
+
+.stApp {
+    background-color: #F5F7FC;
+    color: #20243C;
+}
+
+.block-container {
+    max-width: 1100px;
+    padding-top: 2rem;
+    padding-bottom: 3rem;
+}
+
+h1, h2, h3 {
+    color: #20243C !important;
+    font-weight: 700;
+}
+
+p, label {
+    color: #41465D;
+}
+
+.stButton > button {
+    width: 100%;
+    min-height: 52px;
+    border-radius: 14px;
+    font-weight: 600;
+    border: 1px solid #DADDF0;
+}
+
+.stButton > button[kind="primary"] {
+    background-color: #6255D9;
+    color: white;
+    border: none;
+}
+
+.stButton > button:hover {
+    border-color: #6255D9;
+    color: #6255D9;
+}
+
+.stButton > button[kind="primary"]:hover {
+    background-color: #5143C4;
+    color: white;
+}
+
+.stLinkButton > a {
+    border-radius: 12px;
+    font-weight: 600;
+}
+
+[data-testid="stFileUploaderDropzone"] {
+    background-color: #FFFFFF;
+    border: 2px dashed #C6C6EB;
+    border-radius: 16px;
+}
+
+[data-testid="stAlert"] {
+    border-radius: 14px;
+}
+
+[data-testid="stProgress"] {
+    border-radius: 10px;
+}
+
+[data-testid="stExpander"] {
+    border-radius: 14px;
+    background-color: #FFFFFF;
+}
+
+.signai-hero {
+    background: linear-gradient(
+        125deg,
+        #4338A8,
+        #7765E6
+    );
+    padding: 36px;
+    border-radius: 24px;
+    margin-bottom: 24px;
+    color: white;
+}
+
+.signai-logo {
+    font-size: 35px;
+    font-weight: 800;
+    letter-spacing: -1px;
+}
+
+.signai-tag {
+    display: inline-block;
+    background: rgba(255,255,255,0.18);
+    border-radius: 20px;
+    padding: 6px 14px;
+    font-size: 12px;
+    margin-top: 15px;
+}
+
+.signai-title {
+    font-size: 30px;
+    font-weight: 750;
+    margin-top: 22px;
+    margin-bottom: 10px;
+}
+
+.signai-description {
+    font-size: 16px;
+    line-height: 1.6;
+    color: #F0EEFF;
+    max-width: 700px;
+}
+
+.signai-section {
+    padding: 20px 0 8px 0;
+    font-size: 23px;
+    font-weight: 700;
+    color: #20243C;
+}
+
+.signai-info {
+    background: #EBE9FC;
+    padding: 16px 20px;
+    border-radius: 14px;
+    color: #5143A5;
+    font-size: 14px;
+    margin-top: 15px;
+    margin-bottom: 18px;
+}
+
+.signai-footer {
+    text-align: center;
+    padding-top: 20px;
+    color: #80859D;
+    font-size: 13px;
+    line-height: 1.8;
+}
+
+@media (max-width: 600px) {
+
+    .block-container {
+        padding-top: 1rem;
+        padding-left: 1rem;
+        padding-right: 1rem;
+    }
+
+    .signai-hero {
+        padding: 24px;
+        border-radius: 18px;
+    }
+
+    .signai-logo {
+        font-size: 28px;
+    }
+
+    .signai-title {
+        font-size: 24px;
+    }
+
+    .signai-description {
+        font-size: 14px;
+    }
+}
+
+</style>
+""", unsafe_allow_html=True)
+
+
+# ФАЙЛЫ И МОДЕЛЬ
 
 BASE = Path(__file__).parent
 
@@ -49,7 +232,7 @@ TRANSLATIONS = {
     "Пока": "Сау бол",
     "Любовь": "Махаббат",
     "Как дела?": "Қалың қалай?",
-    "Здравствуйте": "Сәлеметсіз бе",
+    "Здравствуйте": "Сәлеметсіз бе"
 }
 
 LESSONS = {
@@ -64,25 +247,39 @@ LESSONS = {
 
 @st.cache_resource
 def classifier():
-    return train(BASE / "signai_gestures (2).csv")
+
+    return train(
+        BASE / "signai_gestures (2).csv"
+    )
 
 
 @st.cache_data
 def model_bytes():
+
     with TemporaryDirectory() as directory:
+
         path = Path(directory) / "hand.task"
+
         urlretrieve(MODEL_URL, path)
+
         return path.read_bytes()
 
 
+# ОБУЧАЮЩИЕ ВИДЕО
+
 def show_lesson_video(filename):
 
-    url = GITHUB_RAW + quote(filename, safe="")
+    url = GITHUB_RAW + quote(
+        filename,
+        safe=""
+    )
+
     path = BASE / filename
 
     fallback = ""
 
     if path.exists():
+
         encoded = base64.b64encode(
             path.read_bytes()
         ).decode("ascii")
@@ -95,6 +292,7 @@ def show_lesson_video(filename):
         f"""
         <html>
         <body style="margin:0;">
+
             <video
                 id="lesson"
                 controls
@@ -102,35 +300,43 @@ def show_lesson_video(filename):
                 preload="metadata"
                 style="
                     width:100%;
-                    height:440px;
+                    height:400px;
                     background:#111;
-                    border-radius:14px;
+                    border-radius:16px;
                     object-fit:contain;
                 ">
             </video>
 
             <script>
+
                 const video =
                     document.getElementById("lesson");
 
                 const fallback = "{fallback}";
+
                 let retried = false;
 
                 video.addEventListener("error", () => {{
+
                     if (!retried && fallback) {{
+
                         retried = true;
                         video.src = fallback;
                         video.load();
+
                     }}
+
                 }});
 
                 video.src = "{url}";
                 video.load();
+
             </script>
+
         </body>
         </html>
         """,
-        height=455
+        height=415
     )
 
     st.link_button(
@@ -139,13 +345,21 @@ def show_lesson_video(filename):
     )
 
 
+# ОЗВУЧИВАНИЕ
+
 async def generate_audio(text, voice):
 
-    communicate = edge_tts.Communicate(text, voice)
+    communicate = edge_tts.Communicate(
+        text,
+        voice
+    )
+
     audio = bytearray()
 
     async for chunk in communicate.stream():
+
         if chunk["type"] == "audio":
+
             audio.extend(chunk["data"])
 
     return bytes(audio)
@@ -161,37 +375,64 @@ def voice_panel(word, key):
     )
 
     if language == "Русский":
+
         text = word
         voice = "ru-RU-SvetlanaNeural"
+
     else:
-        text = TRANSLATIONS.get(word, word)
+
+        text = TRANSLATIONS.get(
+            word,
+            word
+        )
+
         voice = "kk-KZ-AigulNeural"
 
     if st.button(
         "🔊 Озвучить перевод",
         key=f"speak_{key}"
     ):
+
         try:
 
             audio = asyncio.run(
                 generate_audio(text, voice)
             )
 
+            if not audio:
+
+                raise ValueError(
+                    "Не удалось создать аудиозапись."
+                )
+
             st.session_state[f"audio_{key}"] = (
-                audio, text
+                audio,
+                text
             )
 
         except Exception as error:
+
             st.warning(
                 f"Озвучивание недоступно: {error}"
             )
 
-    saved = st.session_state.get(f"audio_{key}")
+    saved = st.session_state.get(
+        f"audio_{key}"
+    )
 
     if saved and saved[1] == text:
-        st.caption(f"Озвучено: {saved[1]}")
-        st.audio(saved[0], format="audio/mp3")
 
+        st.caption(
+            f"Озвучено: {saved[1]}"
+        )
+
+        st.audio(
+            saved[0],
+            format="audio/mp3"
+        )
+
+
+# РАСПОЗНАВАНИЕ ЖЕСТОВ
 
 def make_detector(data):
 
@@ -214,7 +455,8 @@ def make_detector(data):
 def get_points(frame, detector, index):
 
     rgb = cv2.cvtColor(
-        frame, cv2.COLOR_BGR2RGB
+        frame,
+        cv2.COLOR_BGR2RGB
     )
 
     result = detector.detect(
@@ -230,7 +472,9 @@ def get_points(frame, detector, index):
         result.hand_landmarks,
         result.handedness
     ):
+
         for point, landmark in enumerate(hand):
+
             rows.append((
                 index,
                 side[0].category_name,
@@ -245,31 +489,49 @@ def get_points(frame, detector, index):
 def predict_rows(rows, model):
 
     if not rows:
-        raise ValueError("Рука не обнаружена.")
+
+        raise ValueError(
+            "Рука не обнаружена."
+        )
 
     points = pd.DataFrame(
         rows,
-        columns=["frame", "hand", "point", "x", "y"]
+        columns=[
+            "frame",
+            "hand",
+            "point",
+            "x",
+            "y"
+        ]
     )
 
     detected_frames = points["frame"].nunique()
 
     if detected_frames < 5:
+
         raise ValueError(
             "Недостаточно кадров с рукой."
         )
 
-    vector = describe_gesture(points).reshape(1, -1)
+    vector = describe_gesture(
+        points
+    ).reshape(1, -1)
 
-    probabilities = model.predict_proba(vector)[0]
+    probabilities = model.predict_proba(
+        vector
+    )[0]
 
-    order = np.argsort(probabilities)[::-1]
+    order = np.argsort(
+        probabilities
+    )[::-1]
 
     best = order[0]
 
-    word = model.classes_[best]
+    word = str(model.classes_[best])
 
-    confidence = float(probabilities[best])
+    confidence = float(
+        probabilities[best]
+    )
 
     second = (
         float(probabilities[order[1]])
@@ -279,7 +541,8 @@ def predict_rows(rows, model):
     scores = {
         str(label): float(probability)
         for label, probability in zip(
-            model.classes_, probabilities
+            model.classes_,
+            probabilities
         )
     }
 
@@ -300,19 +563,33 @@ def recognize(upload):
     with TemporaryDirectory() as directory:
 
         path = Path(directory) / (
-            "video" + Path(upload.name).suffix.lower()
+            "video"
+            + Path(upload.name).suffix.lower()
         )
 
-        path.write_bytes(upload.getbuffer())
+        path.write_bytes(
+            upload.getbuffer()
+        )
 
-        video = cv2.VideoCapture(str(path))
+        video = cv2.VideoCapture(
+            str(path)
+        )
 
-        if hasattr(cv2, "CAP_PROP_ORIENTATION_AUTO"):
-            video.set(cv2.CAP_PROP_ORIENTATION_AUTO, 1)
+        if hasattr(
+            cv2,
+            "CAP_PROP_ORIENTATION_AUTO"
+        ):
+
+            video.set(
+                cv2.CAP_PROP_ORIENTATION_AUTO,
+                1
+            )
 
         try:
 
-            with make_detector(model_bytes()) as detector:
+            with make_detector(
+                model_bytes()
+            ) as detector:
 
                 while True:
 
@@ -322,27 +599,41 @@ def recognize(upload):
                         break
 
                     rows.extend(
-                        get_points(frame, detector, index)
+                        get_points(
+                            frame,
+                            detector,
+                            index
+                        )
                     )
 
                     index += 1
 
         finally:
+
             video.release()
 
     if not index:
-        raise ValueError("Не удалось прочитать видео.")
 
-    result = predict_rows(rows, classifier())
+        raise ValueError(
+            "Не удалось прочитать видео."
+        )
+
+    result = predict_rows(
+        rows,
+        classifier()
+    )
 
     return (*result, index)
 
+
+# ЖИВАЯ КАМЕРА
 
 class LiveRecognizer(VideoProcessorBase):
 
     def __init__(self, model, data):
 
         self.model = model
+
         self.detector = make_detector(data)
 
         self.history = deque()
@@ -350,6 +641,7 @@ class LiveRecognizer(VideoProcessorBase):
         self.last_sample = 0
         self.last_prediction = 0
         self.last_hand = 0
+
         self.index = 0
 
         self.word = None
@@ -357,15 +649,19 @@ class LiveRecognizer(VideoProcessorBase):
 
         self.lock = threading.Lock()
 
+
     def recv(self, frame):
 
-        image = frame.to_ndarray(format="bgr24")
+        image = frame.to_ndarray(
+            format="bgr24"
+        )
 
         now = time.monotonic()
 
         if now - self.last_sample >= 0.1:
 
             self.last_sample = now
+
             self.index += 1
 
             rows = get_points(
@@ -375,13 +671,18 @@ class LiveRecognizer(VideoProcessorBase):
             )
 
             if rows:
-                self.history.append((now, rows))
+
+                self.history.append(
+                    (now, rows)
+                )
+
                 self.last_hand = now
 
             while (
                 self.history
                 and now - self.history[0][0] > 3
             ):
+
                 self.history.popleft()
 
             if now - self.last_hand > 0.8:
@@ -389,6 +690,7 @@ class LiveRecognizer(VideoProcessorBase):
                 self.history.clear()
 
                 with self.lock:
+
                     self.word = None
                     self.confidence = 0
 
@@ -407,8 +709,15 @@ class LiveRecognizer(VideoProcessorBase):
 
                 try:
 
-                    word, confidence, second, _, _ = (
-                        predict_rows(all_rows, self.model)
+                    (
+                        word,
+                        confidence,
+                        second,
+                        _,
+                        _
+                    ) = predict_rows(
+                        all_rows,
+                        self.model
                     )
 
                     if (
@@ -417,18 +726,21 @@ class LiveRecognizer(VideoProcessorBase):
                     ):
 
                         with self.lock:
+
                             self.word = word
                             self.confidence = confidence
 
                     else:
 
                         with self.lock:
+
                             self.word = None
                             self.confidence = 0
 
                 except ValueError:
 
                     with self.lock:
+
                         self.word = None
                         self.confidence = 0
 
@@ -437,101 +749,349 @@ class LiveRecognizer(VideoProcessorBase):
             format="bgr24"
         )
 
+
     def get_result(self):
 
         with self.lock:
-            return self.word, self.confidence
+
+            return (
+                self.word,
+                self.confidence
+            )
+
 
     def __del__(self):
 
         try:
+
             self.detector.close()
+
         except Exception:
+
             pass
 
 
+# ОТОБРАЖЕНИЕ ПЕРЕВОДА
+
 def show_translation(word, confidence):
 
-    st.success("Жест распознан")
+    st.success(
+        "Жест успешно распознан"
+    )
 
     col1, col2 = st.columns(2)
 
     with col1:
-        st.caption("Русский")
-        st.header(word)
+
+        with st.container(border=True):
+
+            st.caption("РУССКИЙ")
+
+            st.header(word)
 
     with col2:
-        st.caption("Қазақша")
-        st.header(TRANSLATIONS.get(word, word))
+
+        with st.container(border=True):
+
+            st.caption("ҚАЗАҚША")
+
+            st.header(
+                TRANSLATIONS.get(
+                    word,
+                    word
+                )
+            )
 
     st.caption(
-        f"Оценка классификатора: {confidence:.1%}"
+        f"Оценка уверенности ИИ: {confidence:.1%}"
+    )
+
+    st.progress(
+        float(confidence)
     )
 
 
-st.set_page_config(
-    page_title="SignAI",
-    page_icon="👋"
+# НАВИГАЦИЯ И ПРИГЛАШЕНИЯ
+
+invited_room = st.query_params.get(
+    "room",
+    ""
 )
 
-st.title("👋 SignAI")
+if "signai_mode" not in st.session_state:
 
-st.write(
-    "ИИ-переводчик жестового языка"
-)
+    if re.fullmatch(
+        r"[a-f0-9]{32}",
+        invited_room
+    ):
 
-mode = st.radio(
-    "Выберите режим",
-    [
-        "Загрузка видео",
-        "Живая камера",
-        "Общение",
-        "Обучение",
-        "Видеозвонок",
-        "Видеозвонок SignAI"
-    ],
-    horizontal=True
-)
+        st.session_state.signai_mode = (
+            "Видеозвонок"
+        )
 
-st.caption(
-    "Словарь: " + " · ".join(TRANSLATIONS)
-)
+    else:
+
+        st.session_state.signai_mode = (
+            "Главная"
+        )
 
 if "last_word" not in st.session_state:
+
     st.session_state.last_word = None
 
 
-# РЕЖИМ 1. ЗАГРУЗКА ВИДЕО
+def change_mode(mode):
 
-if mode == "Загрузка видео":
+    st.session_state.signai_mode = mode
 
-    st.subheader("Загрузите видео с жестом")
+
+# ШАПКА САЙТА
+
+st.markdown("""
+<div class="signai-hero">
+
+    <div class="signai-logo">
+        👋 SignAI
+    </div>
+
+    <div class="signai-tag">
+        QUADRA AI · ИСКУССТВЕННЫЙ ИНТЕЛЛЕКТ
+    </div>
+
+    <div class="signai-title">
+        Общение без барьеров
+    </div>
+
+    <div class="signai-description">
+        Распознавайте жестовый язык,
+        общайтесь по видеосвязи и изучайте
+        новые жесты с помощью искусственного
+        интеллекта.
+    </div>
+
+</div>
+""", unsafe_allow_html=True)
+
+
+# ГЛАВНОЕ МЕНЮ
+
+mode = st.session_state.signai_mode
+
+navigation = [
+    ("🏠 Главная", "Главная"),
+    ("📹 Видеозвонок", "Видеозвонок"),
+    ("📷 Камера", "Живая камера"),
+    ("📁 Видео", "Загрузка видео"),
+    ("💬 Общение", "Общение"),
+    ("📚 Обучение", "Обучение")
+]
+
+nav_cols = st.columns(3)
+
+for i, (label, target) in enumerate(navigation):
+
+    with nav_cols[i % 3]:
+
+        st.button(
+            label,
+            key=f"nav_{i}",
+            type=(
+                "primary"
+                if mode == target
+                else "secondary"
+            ),
+            on_click=change_mode,
+            args=(target,),
+            use_container_width=True
+        )
+
+st.divider()
+
+
+# ГЛАВНАЯ СТРАНИЦА
+
+if mode == "Главная":
+
+    st.markdown("""
+    <div class="signai-section">
+        Возможности SignAI
+    </div>
+    """, unsafe_allow_html=True)
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+
+        with st.container(border=True):
+
+            st.markdown("### 📹 Видеозвонок")
+
+            st.write(
+                "Общайтесь с собеседником "
+                "и получайте автоматический "
+                "перевод жестов во время звонка."
+            )
+
+            st.button(
+                "Начать видеозвонок",
+                key="home_call",
+                type="primary",
+                on_click=change_mode,
+                args=("Видеозвонок",)
+            )
+
+        with st.container(border=True):
+
+            st.markdown("### 📁 Загрузка видео")
+
+            st.write(
+                "Загрузите запись жеста "
+                "и получите перевод на русский "
+                "и казахский языки."
+            )
+
+            st.button(
+                "Загрузить видео",
+                key="home_upload",
+                on_click=change_mode,
+                args=("Загрузка видео",)
+            )
+
+    with col2:
+
+        with st.container(border=True):
+
+            st.markdown("### 📷 Живая камера")
+
+            st.write(
+                "Показывайте жесты перед камерой "
+                "и получайте перевод "
+                "в реальном времени."
+            )
+
+            st.button(
+                "Открыть камеру",
+                key="home_camera",
+                on_click=change_mode,
+                args=("Живая камера",)
+            )
+
+        with st.container(border=True):
+
+            st.markdown("### 📚 Обучение")
+
+            st.write(
+                "Смотрите обучающие видео, "
+                "повторяйте жесты и проверяйте "
+                "свои знания."
+            )
+
+            st.button(
+                "Начать обучение",
+                key="home_lessons",
+                on_click=change_mode,
+                args=("Обучение",)
+            )
+
+    with st.container(border=True):
+
+        st.markdown(
+            "### 💬 Двустороннее общение"
+        )
+
+        st.write(
+            "Преобразовывайте речь в текст, "
+            "озвучивайте распознанные жесты "
+            "и отправляйте текстовые ответы."
+        )
+
+        st.button(
+            "Начать общение",
+            key="home_chat",
+            on_click=change_mode,
+            args=("Общение",)
+        )
+
+    st.divider()
+
+    st.subheader(
+        "Что умеет распознавать SignAI?"
+    )
+
+    for word, translation in TRANSLATIONS.items():
+
+        st.write(
+            f"• {word} — {translation}"
+        )
+
+    st.info(
+        "SignAI — учебный MVP. "
+        "На данный момент модель обучена "
+        "распознаванию шести жестов."
+    )
+
+
+# РАЗДЕЛ 1. ЗАГРУЗКА ВИДЕО
+
+elif mode == "Загрузка видео":
+
+    st.header(
+        "📁 Распознавание видео"
+    )
+
+    st.write(
+        "Загрузите короткую видеозапись "
+        "с одним жестом из словаря SignAI."
+    )
+
+    st.caption(
+        "Доступные жесты: "
+        + " · ".join(TRANSLATIONS)
+    )
 
     clip = st.file_uploader(
-        "Видео",
-        type=["mp4", "mov", "m4v", "webm"]
+        "Выберите видео",
+        type=[
+            "mp4",
+            "mov",
+            "m4v",
+            "webm"
+        ]
     )
 
     if st.button(
-        "Распознать",
+        "✨ Распознать жест",
         type="primary",
         disabled=clip is None
     ):
 
-        st.session_state.pop("video_result", None)
-        st.session_state.pop("audio_video", None)
+        st.session_state.pop(
+            "video_result",
+            None
+        )
+
+        st.session_state.pop(
+            "audio_video",
+            None
+        )
 
         try:
 
-            with st.spinner("Распознаём жест..."):
+            with st.spinner(
+                "ИИ анализирует видео..."
+            ):
+
                 st.session_state.video_result = (
                     recognize(clip)
                 )
 
         except Exception as error:
+
             st.error(str(error))
 
-    result = st.session_state.get("video_result")
+    result = st.session_state.get(
+        "video_result"
+    )
 
     if result:
 
@@ -544,7 +1104,9 @@ if mode == "Загрузка видео":
             total_frames
         ) = result
 
-        st.subheader("Результат распознавания")
+        st.subheader(
+            "Результат распознавания"
+        )
 
         if (
             confidence >= 0.65
@@ -553,23 +1115,31 @@ if mode == "Загрузка видео":
 
             st.session_state.last_word = word
 
-            show_translation(word, confidence)
+            show_translation(
+                word,
+                confidence
+            )
 
-            voice_panel(word, "video")
+            voice_panel(
+                word,
+                "video"
+            )
 
         else:
 
             st.warning(
-                "Не удалось уверенно распознать жест."
+                "Не удалось уверенно распознать "
+                "жест. Попробуйте другое видео."
             )
 
         with st.expander(
-            "Подробности распознавания"
+            "Подробности работы ИИ"
         ):
 
             st.write(
                 f"Кадров с рукой: "
-                f"{detected_frames} из {total_frames}"
+                f"{detected_frames} "
+                f"из {total_frames}"
             )
 
             for label, score in sorted(
@@ -577,24 +1147,36 @@ if mode == "Загрузка видео":
                 key=lambda item: item[1],
                 reverse=True
             ):
-                st.write(f"{label}: {score:.1%}")
-                st.progress(float(score))
+
+                st.write(
+                    f"{label}: {score:.1%}"
+                )
+
+                st.progress(
+                    float(score)
+                )
 
 
-# РЕЖИМ 2. ЖИВАЯ КАМЕРА
+# РАЗДЕЛ 2. ЖИВАЯ КАМЕРА
 
 elif mode == "Живая камера":
 
-    st.subheader(
-        "Распознавание в реальном времени"
+    st.header(
+        "📷 Перевод в реальном времени"
     )
 
     st.info(
-        "Нажмите START и разрешите доступ к камере. "
-        "Покажите один жест."
+        "Нажмите START, разрешите доступ "
+        "к камере и покажите один жест."
+    )
+
+    st.caption(
+        "Доступные жесты: "
+        + " · ".join(TRANSLATIONS)
     )
 
     model = classifier()
+
     data = model_bytes()
 
     ctx = webrtc_streamer(
@@ -610,7 +1192,8 @@ elif mode == "Живая камера":
             ]
         },
         video_processor_factory=lambda: LiveRecognizer(
-            model, data
+            model,
+            data
         ),
         media_stream_constraints={
             "video": True,
@@ -619,24 +1202,32 @@ elif mode == "Живая камера":
         async_processing=False
     )
 
-    st.subheader("Перевод жеста")
+    st.subheader(
+        "🤖 Перевод жеста"
+    )
 
     @st.fragment(run_every="0.5s")
     def live_result():
 
         processor = ctx.video_processor
 
-        if ctx.state.playing and processor is not None:
+        if (
+            ctx.state.playing
+            and processor is not None
+        ):
 
-            word, confidence = processor.get_result()
+            word, confidence = (
+                processor.get_result()
+            )
 
             if word:
 
                 st.session_state.last_word = word
 
-                show_translation(word, confidence)
-
-                st.progress(float(confidence))
+                show_translation(
+                    word,
+                    confidence
+                )
 
             else:
 
@@ -647,10 +1238,13 @@ elif mode == "Живая камера":
         else:
 
             st.info(
-                "Включите камеру для распознавания."
+                "Включите камеру "
+                "для распознавания."
             )
 
     live_result()
+
+    st.divider()
 
     @st.fragment(run_every="1s")
     def live_voice():
@@ -660,152 +1254,218 @@ elif mode == "Живая камера":
         if word:
 
             st.caption(
-                f"Последний распознанный жест: {word}"
+                f"Последний распознанный жест: "
+                f"{word}"
             )
 
-            voice_panel(word, "live")
+            voice_panel(
+                word,
+                "live"
+            )
 
     live_voice()
 
 
-# РЕЖИМ 3. ОБЩЕНИЕ
+# РАЗДЕЛ 3. ОБЩЕНИЕ
 
 elif mode == "Общение":
 
-    st.subheader("Двустороннее общение")
+    st.header(
+        "💬 Двустороннее общение"
+    )
 
-    if st.session_state.last_word:
+    st.write(
+        "Общайтесь с помощью жестов, "
+        "голоса и текстовых сообщений."
+    )
 
-        word = st.session_state.last_word
+    with st.container(border=True):
 
-        st.caption("Последний распознанный жест")
-
-        st.header(
-            f"{word} / {TRANSLATIONS.get(word, word)}"
+        st.subheader(
+            "👋 Перевод жеста"
         )
 
-        voice_panel(word, "communication")
+        if st.session_state.last_word:
 
-    else:
+            word = st.session_state.last_word
 
-        st.info(
-            "Сначала распознайте жест через камеру "
-            "или загруженное видео."
-        )
-
-    st.divider()
-
-    st.subheader("🎙️ Голосовой ответ")
-
-    speech_language = st.radio(
-        "Язык собеседника",
-        ["Русский", "Қазақша"],
-        horizontal=True
-    )
-
-    st.caption(
-        "При распознавании запись отправляется "
-        "в онлайн-сервис Google."
-    )
-
-    audio_recording = st.audio_input(
-        "Запишите ответ собеседника"
-    )
-
-    if st.button(
-        "Преобразовать речь в текст",
-        disabled=audio_recording is None
-    ):
-
-        st.session_state.pop("speech_text", None)
-
-        try:
-
-            recognizer = sr.Recognizer()
-
-            with sr.AudioFile(
-                io.BytesIO(audio_recording.getvalue())
-            ) as source:
-
-                recorded_audio = recognizer.record(source)
-
-            language_code = (
-                "ru-RU"
-                if speech_language == "Русский"
-                else "kk-KZ"
+            st.caption(
+                "Последний распознанный жест"
             )
 
-            with st.spinner("Распознаём речь..."):
+            st.header(
+                f"{word} / "
+                f"{TRANSLATIONS.get(word, word)}"
+            )
 
-                text = recognizer.recognize_google(
-                    recorded_audio,
-                    language=language_code
+            voice_panel(
+                word,
+                "communication"
+            )
+
+        else:
+
+            st.info(
+                "Сначала распознайте жест "
+                "через камеру или видео."
+            )
+
+    with st.container(border=True):
+
+        st.subheader(
+            "🎙️ Голосовой ответ"
+        )
+
+        speech_language = st.radio(
+            "Язык собеседника",
+            ["Русский", "Қазақша"],
+            horizontal=True
+        )
+
+        st.caption(
+            "При распознавании запись "
+            "отправляется в онлайн-сервис Google."
+        )
+
+        audio_recording = st.audio_input(
+            "Запишите голосовой ответ"
+        )
+
+        if st.button(
+            "Преобразовать речь в текст",
+            disabled=audio_recording is None
+        ):
+
+            st.session_state.pop(
+                "speech_text",
+                None
+            )
+
+            try:
+
+                recognizer = sr.Recognizer()
+
+                with sr.AudioFile(
+                    io.BytesIO(
+                        audio_recording.getvalue()
+                    )
+                ) as source:
+
+                    recorded_audio = (
+                        recognizer.record(source)
+                    )
+
+                language_code = (
+                    "ru-RU"
+                    if speech_language == "Русский"
+                    else "kk-KZ"
                 )
 
-            st.session_state.speech_text = text
+                with st.spinner(
+                    "Распознаём речь..."
+                ):
 
-        except sr.UnknownValueError:
+                    text = recognizer.recognize_google(
+                        recorded_audio,
+                        language=language_code
+                    )
 
-            st.warning(
-                "Не удалось разобрать речь. "
-                "Попробуйте ещё раз."
+                st.session_state.speech_text = text
+
+            except sr.UnknownValueError:
+
+                st.warning(
+                    "Не удалось разобрать речь. "
+                    "Попробуйте ещё раз."
+                )
+
+            except Exception as error:
+
+                st.warning(
+                    f"Распознавание недоступно: "
+                    f"{error}"
+                )
+
+        if st.session_state.get(
+            "speech_text"
+        ):
+
+            st.success(
+                "Речь успешно распознана"
             )
 
-        except Exception as error:
-
-            st.warning(
-                f"Распознавание речи недоступно: {error}"
+            st.header(
+                st.session_state.speech_text
             )
 
-    if st.session_state.get("speech_text"):
+    with st.container(border=True):
 
-        st.success("Речь распознана")
+        st.subheader(
+            "⌨️ Текстовый ответ"
+        )
 
-        st.header(st.session_state.speech_text)
+        message = st.text_area(
+            "Напишите ответ собеседнику",
+            placeholder="Введите сообщение..."
+        )
 
-    st.divider()
+        if st.button(
+            "Показать ответ",
+            type="primary",
+            disabled=not message.strip()
+        ):
 
-    st.subheader("⌨️ Текстовый ответ")
+            st.session_state.reply_text = message
 
-    message = st.text_area(
-        "Напишите ответ собеседнику"
-    )
+        if st.session_state.get(
+            "reply_text"
+        ):
 
-    if st.button(
-        "Показать ответ",
-        disabled=not message.strip()
-    ):
+            st.caption(
+                "Ответ собеседника"
+            )
 
-        st.session_state.reply_text = message
-
-    if st.session_state.get("reply_text"):
-
-        st.caption("Ответ собеседника")
-
-        st.header(st.session_state.reply_text)
+            st.header(
+                st.session_state.reply_text
+            )
 
 
-# РЕЖИМ 4. ОБУЧЕНИЕ
+# РАЗДЕЛ 4. ОБУЧЕНИЕ
 
 elif mode == "Обучение":
 
-    st.subheader("📚 Изучение жестового языка")
+    st.header(
+        "📚 Изучение жестового языка"
+    )
 
     st.write(
-        "Выберите жест, посмотрите обучающее видео "
-        "и попробуйте повторить движение."
+        "Посмотрите обучающее видео, "
+        "повторите жест и проверьте "
+        "свои знания с помощью ИИ."
     )
 
     if "completed_lessons" not in st.session_state:
+
         st.session_state.completed_lessons = set()
 
-    completed = st.session_state.completed_lessons
-
-    st.caption(
-        f"Пройдено уроков: {len(completed)} из 6"
+    completed = (
+        st.session_state.completed_lessons
     )
 
-    st.progress(len(completed) / 6)
+    with st.container(border=True):
+
+        st.subheader(
+            "Ваш прогресс"
+        )
+
+        st.metric(
+            "Пройдено уроков",
+            f"{len(completed)} / {len(LESSONS)}"
+        )
+
+        st.progress(
+            len(completed) / len(LESSONS)
+        )
 
     selected = st.selectbox(
         "Выберите жест для изучения",
@@ -815,31 +1475,56 @@ elif mode == "Обучение":
     col1, col2 = st.columns(2)
 
     with col1:
-        st.caption("Русский")
-        st.header(selected)
+
+        with st.container(border=True):
+
+            st.caption("РУССКИЙ")
+
+            st.header(selected)
 
     with col2:
-        st.caption("Қазақша")
-        st.header(TRANSLATIONS[selected])
 
-    st.subheader("Обучающее видео")
+        with st.container(border=True):
 
-    show_lesson_video(LESSONS[selected])
+            st.caption("ҚАЗАҚША")
 
-    voice_panel(selected, "lesson")
+            st.header(
+                TRANSLATIONS[selected]
+            )
+
+    st.subheader(
+        "🎬 Обучающее видео"
+    )
+
+    show_lesson_video(
+        LESSONS[selected]
+    )
+
+    voice_panel(
+        selected,
+        "lesson"
+    )
 
     st.divider()
 
-    st.subheader("🎯 Проверь себя")
+    st.subheader(
+        "🎯 Проверь себя"
+    )
 
     st.write(
-        "Повторите изученный жест, запишите видео "
-        "и загрузите его для проверки."
+        "Повторите изученный жест, "
+        "запишите видео и загрузите "
+        "его для проверки."
     )
 
     practice = st.file_uploader(
         "Загрузите свой жест",
-        type=["mp4", "mov", "m4v", "webm"],
+        type=[
+            "mp4",
+            "mov",
+            "m4v",
+            "webm"
+        ],
         key=f"practice_{selected}"
     )
 
@@ -851,11 +1536,18 @@ elif mode == "Обучение":
 
         try:
 
-            with st.spinner("Проверяем жест..."):
+            with st.spinner(
+                "Проверяем жест..."
+            ):
 
-                word, confidence, second, _, _, _ = (
-                    recognize(practice)
-                )
+                (
+                    word,
+                    confidence,
+                    second,
+                    _,
+                    _,
+                    _
+                ) = recognize(practice)
 
             if (
                 confidence >= 0.65
@@ -864,13 +1556,13 @@ elif mode == "Обучение":
 
                 if word == selected:
 
-                    st.success(
-                        "Отлично! Модель распознала "
-                        "изучаемый жест!"
-                    )
-
                     st.session_state.completed_lessons.add(
                         selected
+                    )
+
+                    st.success(
+                        "Отлично! Вы правильно "
+                        "выполнили изучаемый жест!"
                     )
 
                     st.balloons()
@@ -879,69 +1571,94 @@ elif mode == "Обучение":
 
                     st.warning(
                         f"Модель распознала: {word}. "
-                        "Посмотрите урок и попробуйте снова."
+                        "Посмотрите урок "
+                        "и попробуйте ещё раз."
                     )
 
                 st.caption(
-                    f"Оценка классификатора: "
+                    f"Оценка ИИ: "
                     f"{confidence:.1%}"
                 )
 
             else:
 
                 st.info(
-                    "Не удалось уверенно определить жест. "
+                    "Не удалось уверенно "
+                    "распознать жест. "
                     "Попробуйте ещё раз."
                 )
 
         except Exception as error:
 
-            st.warning(str(error))
+            st.warning(
+                str(error)
+            )
 
     st.divider()
 
-    st.subheader("Ваши результаты")
+    st.subheader(
+        "🏆 Ваши результаты"
+    )
 
     for word in LESSONS:
 
         if word in completed:
-            st.write(f"✅ {word} — {TRANSLATIONS[word]}")
-        else:
-            st.write(f"⬜ {word} — {TRANSLATIONS[word]}")
 
-    if len(completed) == 6:
+            st.write(
+                f"✅ {word} — "
+                f"{TRANSLATIONS[word]}"
+            )
+
+        else:
+
+            st.write(
+                f"⬜ {word} — "
+                f"{TRANSLATIONS[word]}"
+            )
+
+    if len(completed) == len(LESSONS):
 
         st.success(
-            "Поздравляем! Вы прошли все шесть уроков!"
+            "Поздравляем! Вы прошли "
+            "все уроки SignAI!"
         )
 
-    if st.button("Начать обучение заново"):
+    if st.button(
+        "Начать обучение заново"
+    ):
 
         st.session_state.completed_lessons = set()
+
         st.rerun()
 
-    st.caption(
-        "Учебный прототип использует словарь из шести "
-        "жестов. Результат ИИ может содержать ошибки."
-    )
 
-
-# РЕЖИМ 5. ВИДЕОЗВОНОК JITSI
+# РАЗДЕЛ 5. ВИДЕОЗВОНОК
 
 elif mode == "Видеозвонок":
-
-    show_video_call()
-
-
-# РЕЖИМ 6. ВИДЕОЗВОНОК ВНУТРИ SIGNAI
-
-elif mode == "Видеозвонок SignAI":
 
     show_live_call()
 
 
+# НИЖНЯЯ ЧАСТЬ САЙТА
+
 st.divider()
 
-st.caption(
-    "SignAI · QUADRA AI · КТ3"
-)
+st.markdown("""
+<div class="signai-footer">
+
+    <strong>SignAI — Общение без барьеров</strong>
+
+    <br>
+
+    QUADRA AI · КазГАСА · 2026
+
+    <br>
+
+    Учебный проект по искусственному интеллекту
+
+    <br>
+
+    Результаты распознавания могут содержать ошибки.
+
+</div>
+""", unsafe_allow_html=True)
