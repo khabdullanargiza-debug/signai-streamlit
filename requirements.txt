@@ -1,0 +1,6 @@
+streamlit>=1.40,<2
+mediapipe==0.10.21
+opencv-contrib-python==4.11.0.86
+numpy<2
+pandas>=2,<3
+scikit-learn>=1.4,<2
