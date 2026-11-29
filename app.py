@@ -752,10 +752,47 @@ elif mode == "Обучение":
 
     if video_path.exists():
 
-        st.video(
-            str(video_path),
-            format="video/mp4"
-        )
+        try:
+
+            video_data = video_path.read_bytes()
+
+            if len(video_data) == 0:
+
+                st.warning("Видео пустое.")
+
+            else:
+
+                st.video(
+                    video_data,
+                    format="video/mp4"
+                )
+
+                with st.expander(
+                    "Если видео не воспроизводится"
+                ):
+
+                    st.write(
+                        "Попробуйте открыть видео "
+                        "через видеоплеер устройства."
+                    )
+
+                    st.download_button(
+                        "Скачать обучающее видео",
+                        data=video_data,
+                        file_name=LESSONS[selected],
+                        mime="video/mp4"
+                    )
+
+                    st.caption(
+                        f"Размер файла: "
+                        f"{len(video_data) / 1024:.1f} КБ"
+                    )
+
+        except Exception as error:
+
+            st.warning(
+                f"Ошибка загрузки видео: {error}"
+            )
 
     else:
 
