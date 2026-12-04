@@ -1672,7 +1672,7 @@ elif mode == "Консультация с ИИ":
                 "contents": [{"parts": [{"text": question.strip()}]}],
             }
             request = Request(
-                "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent",
+                "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent",
                 data=json.dumps(payload).encode("utf-8"),
                 headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
                 method="POST",
