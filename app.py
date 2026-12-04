@@ -1,3 +1,6 @@
+import json
+from urllib.request import Request, urlopen
+
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -882,7 +885,8 @@ navigation = [
     ("📷 Камера", "Живая камера"),
     ("📁 Видео", "Загрузка видео"),
     ("💬 Общение", "Общение"),
-    ("📚 Обучение", "Обучение")
+    ("📚 Обучение", "Обучение"),
+    ("🤖 Консультация с ИИ", "Консультация с ИИ")
 ]
 
 nav_cols = st.columns(3)
@@ -1632,8 +1636,59 @@ elif mode == "Обучение":
 # РАЗДЕЛ 5. ВИДЕОЗВОНОК
 
 elif mode == "Видеозвонок":
+
     st.info("Создайте комнату, отправьте ссылку собеседнику и после его подключения покажите жест в камеру.")
     show_live_call()
+
+
+elif mode == "Консультация с ИИ":
+    st.header("🤖 Консультация с ИИ")
+    with st.form("signai_consultation"):
+        question = st.text_area(
+            "Ваш вопрос о SignAI",
+            placeholder="Например, как пригласить собеседника в видеозвонок?",
+            max_chars=1500,
+        )
+        submitted = st.form_submit_button("Спросить ИИ")
+
+    if submitted and not question.strip():
+        st.warning("Введите вопрос.")
+    elif submitted:
+        try:
+            api_key = st.secrets["GEMINI_API_KEY"]
+        except (FileNotFoundError, KeyError):
+            st.warning("Для запуска консультации добавьте GEMINI_API_KEY в Secrets приложения.")
+        else:
+            payload = {
+                "systemInstruction": {"parts": [{"text": (
+                    "Ты помощник по SignAI. Отвечай кратко на языке пользователя. "
+                    "SignAI распознаёт шесть учебных жестов, переводит их на русский и "
+                    "казахский и поддерживает видеозвонки, живую камеру, загрузку видео "
+                    "и обучение. Для звонка создай комнату и отправь ссылку собеседнику, "
+                    "либо введи полученный код комнаты. После подключения покажи жест "
+                    "в камеру. Не выдумывай функции и шаги интерфейса."
+                )}]},
+                "contents": [{"parts": [{"text": question.strip()}]}],
+            }
+            request = Request(
+                "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+                method="POST",
+            )
+            try:
+                with st.spinner("Готовлю ответ…"):
+                    with urlopen(request, timeout=25) as response:
+                        result = json.load(response)
+                candidates = result.get("candidates", [])
+                parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
+                answer = "\n".join(part["text"] for part in parts if part.get("text") and not part.get("thought"))
+                if answer:
+                    st.markdown(answer)
+                else:
+                    st.warning("Ответ не получен. Попробуйте переформулировать вопрос.")
+            except (OSError, ValueError):
+                st.error("Не удалось получить ответ от Gemini. Попробуйте позже.")
 
 
 # ИСПРАВЛЕННАЯ НИЖНЯЯ ЧАСТЬ САЙТА
