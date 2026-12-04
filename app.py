@@ -1,166 +1,100 @@
 
 
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.request import urlretrieve
+from urllib.parse import quote
+from collections import deque
 
-                )
+import time
+import threading
+import asyncio
+import io
+import base64
+import re
 
-            except Exception as error:
+import av
+import cv2
+import mediapipe as mp
+import numpy as np
+import pandas as pd
+import streamlit as st
+import streamlit.components.v1 as components
+import edge_tts
+import speech_recognition as sr
 
-                st.warning(
-                    f"Распознавание недоступно: "
-                    f"{error}"
-                )
+from streamlit_webrtc import (
+    webrtc_streamer,
+    VideoProcessorBase,
+    WebRtcMode
+)
 
-        if st.session_state.get(
-            "speech_text"
-        ):
-
-            st.success(
-                "Речь успешно распознана"
-            )
-
-            st.header(
-                st.session_state.speech_text
-            )
-
-    with st.container(border=True):
-
-        st.subheader(
-            "⌨️ Текстовый ответ"
-        )
-
-        message = st.text_area(
-            "Напишите ответ собеседнику",
-            placeholder="Введите сообщение..."
-        )
-
-        if st.button(
-            "Показать ответ",
-            type="primary",
-            disabled=not message.strip()
-        ):
-
-            st.session_state.reply_text = message
-
-        if st.session_state.get(
-            "reply_text"
-        ):
-
-            st.caption(
-                "Ответ собеседника"
-            )
-
-            st.header(
-                st.session_state.reply_text
-            )
+from recognizer import describe_gesture, train
+from live_call import show_live_call
 
 
-# РАЗДЕЛ 4. ОБУЧЕНИЕ
+# НАСТРОЙКИ ПРИЛОЖЕНИЯ
 
-elif mode == "Обучение":
+st.set_page_config(
+    page_title="SignAI — Общение без барьеров",
+    page_icon="👋",
+    layout="wide",
+    initial_sidebar_state="collapsed"
+)
 
-    st.header(
-        "📚 Изучение жестового языка"
-    )
 
-    st.write(
-        "Посмотрите обучающее видео, "
-        "повторите жест и проверьте "
-        "свои знания с помощью ИИ."
-    )
+# ДИЗАЙН SIGNAI
 
-    if "completed_lessons" not in st.session_state:
+st.markdown("""
+<style>
+.stApp {
+    background-color: #F5F7FC;
+    color: #20243C;
+}
 
-        st.session_state.completed_lessons = set()
+.block-container {
+    max-width: 1100px;
+    padding-top: 2rem;
+    padding-bottom: 3rem;
+}
 
-    completed = (
-        st.session_state.completed_lessons
-    )
+h1, h2, h3 {
+    color: #20243C !important;
+    font-weight: 700;
+}
 
-    with st.container(border=True):
+p, label {
+    color: #41465D;
+}
 
-        st.subheader(
-            "Ваш прогресс"
-        )
+.stButton > button {
+    width: 100%;
+    min-height: 52px;
+    border-radius: 14px;
+    font-weight: 600;
+    border: 1px solid #DADDF0;
+    background-color: #FFFFFF;
+    color: #41465D;
+}
 
-        st.metric(
-            "Пройдено уроков",
-            f"{len(completed)} / {len(LESSONS)}"
-        )
+.stButton > button[kind="primary"] {
+    background-color: #6255D9;
+    color: #FFFFFF !important;
+    border: none;
+}
 
-        st.progress(
-            len(completed) / len(LESSONS)
-        )
+.stButton > button[kind="primary"] p {
+    color: #FFFFFF !important;
+}
 
-    selected = st.selectbox(
-        "Выберите жест для изучения",
-        list(LESSONS.keys())
-    )
+.stButton > button:hover {
+    border-color: #6255D9;
+    color: #6255D9;
+}
 
-    col1, col2 = st.columns(2)
-
-    with col1:
-
-        with st.container(border=True):
-
-            st.caption("РУССКИЙ")
-
-            st.header(selected)
-
-    with col2:
-
-        with st.container(border=True):
-
-            st.caption("ҚАЗАҚША")
-
-            st.header(
-                TRANSLATIONS[selected]
-            )
-
-    st.subheader(
-        "🎬 Обучающее видео"
-    )
-
-    show_lesson_video(
-        LESSONS[selected]
-    )
-
-    voice_panel(
-        selected,
-        "lesson"
-    )
-
-    st.divider()
-
-    st.subheader(
-        "🎯 Проверь себя"
-    )
-
-    st.write(
-        "Повторите изученный жест, "
-        "запишите видео и загрузите "
-        "его для проверки."
-    )
-
-    practice = st.file_uploader(
-        "Загрузите свой жест",
-        type=[
-            "mp4",
-            "mov",
-            "m4v",
-            "webm"
-        ],
-        key=f"practice_{selected}"
-    )
-
-    if st.button(
-        "Проверить мой жест",
-        type="primary",
-        disabled=practice is None
-    ):
-
-        try:
-
-            with st.spinner(
+.stButton > button[kind="primary"]:hover {
+    background-color: #5143C4;
+    color: #FFFFFF !important;
 
 
 
