@@ -1,4 +1,5 @@
 import json
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 
@@ -1687,6 +1688,8 @@ elif mode == "Консультация с ИИ":
                     st.markdown(answer)
                 else:
                     st.warning("Ответ не получен. Попробуйте переформулировать вопрос.")
+            except HTTPError as error:
+                st.error(f"Gemini отклонил запрос. Код ошибки HTTP {error.code}.")
             except (OSError, ValueError):
                 st.error("Не удалось получить ответ от Gemini. Попробуйте позже.")
 
