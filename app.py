@@ -1690,7 +1690,7 @@ elif mode == "Консультация с ИИ":
                     st.warning("Ответ не получен. Попробуйте переформулировать вопрос.")
             except HTTPError as error:
                 st.error(f"Gemini отклонил запрос. Код ошибки HTTP {error.code}.")
-                       except (OSError, ValueError) as error:
+            except (OSError, ValueError) as error:
                 st.error(f"Не удалось получить ответ от Gemini. Тип ошибки: {type(error).__name__}.")
 
 
